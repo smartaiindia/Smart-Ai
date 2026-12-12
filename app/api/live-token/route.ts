@@ -15,7 +15,7 @@ export async function POST() {
         expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
         newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
         liveConnectConstraints: {
-          model: `models/${MODEL}`,
+          model: MODEL,
           config: { responseModalities: ["AUDIO"], outputAudioTranscription: {} },
         },
       }),

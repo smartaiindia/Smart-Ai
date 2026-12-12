@@ -15,7 +15,7 @@ npm run dev
 Set `GEMINI_API_KEY` in `.env.local` for Gemini features. Supabase memory is optional:
 
 1. Create a Supabase project.
-2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The key accepts either the legacy anon JWT or a new `sb_publishable_...` key.
 3. Run `supabase/schema.sql` in the Supabase SQL editor.
 
 The app runs without credentials with local demo memory and clear configuration notices. The app shell and media controls require HTTPS in production; `localhost` is also supported.
