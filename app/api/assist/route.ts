@@ -1,0 +1,40 @@
+import { NextResponse } from "next/server";
+import { generateText, requireGeminiKey } from "@/lib/server/gemini";
+
+export const runtime = "nodejs";
+export const maxDuration = 30;
+
+const prompts: Record<string, string> = {
+  truth: "Assess visible food, produce, or packaging quality. Describe only observable freshness and authenticity clues, possible adulteration or tampering concerns, uncertainty, and practical checks. Never claim certainty from an image. Give a brief, useful result.",
+  price: "Estimate a reasonable price range only if the item is identifiable and the user supplied enough location/currency context. State assumptions and uncertainty, then give comparison and negotiation tips and common scam warnings. Do not invent live market prices.",
+  awareness: "Summarize the visible surroundings, readable signs/documents, and relevant safety or privacy concerns. Do not identify people. Clearly distinguish direct observations from uncertain interpretation.",
+  ask: "Answer the user's question about the current scene. Be concise, factual, and explicit about uncertainty.",
+};
+
+export async function POST(request: Request) {
+  const { key, response } = requireGeminiKey();
+  if (!key) return response ?? NextResponse.json({ error: "AI is not configured." }, { status: 503 });
+
+  let body: { mode?: string; image?: string; context?: string };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
+  }
+  const mode = body.mode ?? "ask";
+  if (!prompts[mode]) return NextResponse.json({ error: "Unsupported assistant mode." }, { status: 400 });
+  if (body.image && (body.image.length > 8_000_000 || !body.image.startsWith("data:image/"))) {
+    return NextResponse.json({ error: "Image must be a supported image under 6 MB." }, { status: 413 });
+  }
+  const context = (body.context ?? "").trim().slice(0, 1500);
+  try {
+    const text = await generateText(key, `${prompts[mode]}\n\nUser context: ${context || "No additional context."}`, body.image);
+    return NextResponse.json({ text });
+  } catch (error) {
+    console.error("Smart AI assist request failed", error);
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "The AI request failed." },
+      { status: 502 },
+    );
+  }
+}
