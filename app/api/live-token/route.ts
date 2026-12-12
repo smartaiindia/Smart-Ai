@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireGeminiKey } from "@/lib/server/gemini";
+import { MODEL, requireGeminiKey } from "@/lib/server/gemini";
 
 export const runtime = "nodejs";
 
@@ -15,19 +15,24 @@ export async function POST() {
         expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
         newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
         liveConnectConstraints: {
-          model: "models/gemini-2.0-flash-live-001",
-          config: { responseModalities: ["AUDIO"] },
+          model: `models/${MODEL}`,
+          config: { responseModalities: ["AUDIO"], outputAudioTranscription: {} },
         },
       }),
       cache: "no-store",
     });
-    const payload = (await result.json()) as { name?: string; error?: { message?: string } };
+    const payload = (await result.json()) as { name?: string; error?: { message?: string; status?: string } };
     if (!result.ok || !payload.name) {
-      return NextResponse.json({ error: payload.error?.message ?? "Unable to start a live session." }, { status: 502 });
+      return NextResponse.json({
+        error: payload.error?.message ?? "Unable to start a live session.",
+        ...(payload.error?.status ? { code: payload.error.status } : {}),
+      }, { status: 502 });
     }
     return NextResponse.json({ token: payload.name }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     console.error("Smart AI live token request failed", error);
-    return NextResponse.json({ error: "Unable to reach Gemini Live right now." }, { status: 502 });
+    return NextResponse.json({
+      error: error instanceof Error ? `Unable to reach Gemini Live: ${error.message}` : "Unable to reach Gemini Live right now.",
+    }, { status: 502 });
   }
 }

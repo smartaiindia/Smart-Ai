@@ -20,6 +20,8 @@ Set `GEMINI_API_KEY` in `.env.local` for Gemini features. Supabase memory is opt
 
 The app runs without credentials with local demo memory and clear configuration notices. The app shell and media controls require HTTPS in production; `localhost` is also supported.
 
+Session settings and conversation history are stored per browser session in Supabase when both public Supabase variables are configured. Without them, the app uses local storage. Session rows are scoped by a random browser session ID in the included RLS policies; this is isolation, not user authentication. The starter `memories` policy permits anonymous demo use, so replace it (and session policies) with authenticated, user-scoped policies before storing private or personal information.
+
 ## Vercel
 
 Import `smartolindia/Smart-Ai` in Vercel and configure:

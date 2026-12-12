@@ -19,6 +19,17 @@ type MemoryItem = {
   price?: string | null;
   created_at: string;
 };
+type SessionLog = { role: "user" | "assistant"; content: string; mode: string; created_at: string };
+type SessionPreferences = {
+  mode: Mode;
+  source: Source;
+  camera: "environment" | "user";
+  muted: boolean;
+  speakerOn: boolean;
+  context: string;
+  voicePhrase: string;
+  voiceLocked?: boolean;
+};
 
 const modeLabels: Record<Mode, string> = {
   truth: "Truth Scanner",
@@ -68,6 +79,24 @@ export default function SmartAIPage() {
   const [analysis, setAnalysis] = useState<{ title: string; text: string } | null>(null);
   const [installEvent, setInstallEvent] = useState<Event | null>(null);
   const [notice, setNotice] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [promptBusy, setPromptBusy] = useState(false);
+  const [sessionId, setSessionId] = useState("");
+  const [sessionReady, setSessionReady] = useState(false);
+  const [sessionStorageMode, setSessionStorageMode] = useState<"loading" | "cloud" | "local" | "error">("loading");
+  const mutedRef = useRef(muted);
+  const speakerOnRef = useRef(speakerOn);
+
+  const applyPreferences = useCallback((preferences: SessionPreferences) => {
+    if (["truth", "price", "awareness", "ask"].includes(preferences.mode)) setMode(preferences.mode);
+    if (["camera", "screen", "url"].includes(preferences.source)) setSource(preferences.source);
+    if (preferences.camera === "environment" || preferences.camera === "user") setCamera(preferences.camera);
+    if (typeof preferences.muted === "boolean") setMuted(preferences.muted);
+    if (typeof preferences.speakerOn === "boolean") setSpeakerOn(preferences.speakerOn);
+    if (typeof preferences.context === "string") setContext(preferences.context);
+    if (typeof preferences.voicePhrase === "string") setVoicePhrase(preferences.voicePhrase);
+    if (typeof preferences.voiceLocked === "boolean") setVoiceLocked(preferences.voiceLocked);
+  }, []);
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -79,8 +108,104 @@ export default function SmartAIPage() {
   }, []);
 
   useEffect(() => {
-    loadMemory();
+    void loadMemory();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const restoreSession = async () => {
+      const savedId = localStorage.getItem("smart-ai-session-id") ?? crypto.randomUUID();
+      localStorage.setItem("smart-ai-session-id", savedId);
+      if (active) setSessionId(savedId);
+      try {
+        const response = await fetch(`/api/session?sessionId=${encodeURIComponent(savedId)}`, { cache: "no-store" });
+        const payload = await response.json() as {
+          configured?: boolean;
+          logs?: SessionLog[];
+          settings?: SessionPreferences | null;
+          error?: string;
+        };
+        if (!response.ok) throw new Error(payload.error ?? "Saved session could not be loaded.");
+        if (payload.configured) {
+          if (payload.settings) applyPreferences(payload.settings);
+          const logs = payload.logs ?? [];
+          if (logs.length) setTranscript(logs.map((entry) => `${entry.role === "user" ? "You" : "Smart AI"}: ${entry.content}`).join("\n\n"));
+          setSessionStorageMode("cloud");
+        } else {
+          const localSettings = localStorage.getItem("smart-ai-session-settings");
+          if (localSettings) applyPreferences(JSON.parse(localSettings) as SessionPreferences);
+          const localLogs = localStorage.getItem("smart-ai-session-logs");
+          const logs = localLogs ? JSON.parse(localLogs) as SessionLog[] : [];
+          if (logs.length) setTranscript(logs.map((entry) => `${entry.role === "user" ? "You" : "Smart AI"}: ${entry.content}`).join("\n\n"));
+          setSessionStorageMode("local");
+        }
+        if (active) setSessionReady(true);
+      } catch (error) {
+        if (active) {
+          setSessionStorageMode("error");
+          setNotice(error instanceof Error ? error.message : "Saved session could not be loaded.");
+        }
+      }
+    };
+    void restoreSession();
+    return () => { active = false; };
+  }, [applyPreferences]);
+
+  useEffect(() => {
+    if (!sessionReady || !sessionId || sessionStorageMode === "error") return;
+    const settings: SessionPreferences = { mode, source, camera, muted, speakerOn, context, voicePhrase, voiceLocked };
+    if (sessionStorageMode === "local") {
+      localStorage.setItem("smart-ai-session-settings", JSON.stringify(settings));
+      return;
+    }
+    void fetch("/api/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "settings", sessionId, settings }),
+    }).then(async (response) => {
+      if (!response.ok) {
+        const payload = await response.json() as { error?: string };
+        throw new Error(payload.error ?? "Session settings could not be saved.");
+      }
+    }).catch((error: unknown) => setNotice(error instanceof Error ? error.message : "Session settings could not be saved."));
+  }, [sessionId, sessionReady, sessionStorageMode, mode, source, camera, muted, speakerOn, context, voicePhrase, voiceLocked]);
+
+  useEffect(() => {
+    mutedRef.current = muted;
+    if (micTrackRef.current) micTrackRef.current.enabled = !muted;
+  }, [muted]);
+
+  useEffect(() => {
+    speakerOnRef.current = speakerOn;
+  }, [speakerOn]);
+
+  const saveSessionLog = useCallback(async (role: SessionLog["role"], content: string) => {
+    if (!content.trim() || !sessionId) return;
+    const item: SessionLog = { role, content: content.trim().slice(0, 4000), mode, created_at: new Date().toISOString() };
+    if (sessionStorageMode === "local") {
+      try {
+        const previous = JSON.parse(localStorage.getItem("smart-ai-session-logs") ?? "[]") as SessionLog[];
+        localStorage.setItem("smart-ai-session-logs", JSON.stringify([...previous, item].slice(-100)));
+      } catch {
+        setNotice("Local session history could not be saved.");
+      }
+      return;
+    }
+    if (sessionStorageMode !== "cloud") return;
+    try {
+      const response = await fetch("/api/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "log", sessionId, role, content: item.content, mode }),
+      });
+      if (!response.ok) {
+        const payload = await response.json() as { error?: string };
+        throw new Error(payload.error ?? "Session history could not be saved.");
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Session history could not be saved.");
+    }
+  }, [mode, sessionId, sessionStorageMode]);
 
   useEffect(() => {
     if (voiceLocked && "webkitSpeechRecognition" in window) {
@@ -92,7 +217,7 @@ export default function SmartAIPage() {
           start: () => void;
           stop: () => void;
           onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-          onerror: () => void;
+          onerror: (event: { error?: string }) => void;
         };
       }).webkitSpeechRecognition;
       const recognition = new SpeechRecognition();
@@ -107,8 +232,22 @@ export default function SmartAIPage() {
           setCommandStatus("Unlocked by voice");
         }
       };
-      recognition.start();
+      recognition.onerror = (event) => {
+        setCommandStatus("Voice unlock unavailable");
+        setNotice(event.error === "not-allowed"
+          ? "Allow microphone access for voice unlock, or unlock manually."
+          : "Voice recognition stopped. You can still unlock manually.");
+      };
+      try {
+        recognition.start();
+      } catch {
+        setCommandStatus("Voice unlock unavailable");
+        setNotice("Voice recognition could not start. You can unlock manually.");
+      }
       return () => recognition.stop();
+    } else if (voiceLocked) {
+      setCommandStatus("Voice unlock unsupported");
+      setNotice("This browser does not support voice unlock. Unlock manually to continue.");
     }
   }, [voiceLocked, voicePhrase]);
 
@@ -134,10 +273,24 @@ export default function SmartAIPage() {
     }
     setStatus("Requesting camera...");
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: camera }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { exact: camera }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "NotAllowedError") throw error;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: camera }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false,
+          });
+        } catch (fallbackError) {
+          if (fallbackError instanceof DOMException && fallbackError.name === "NotAllowedError") throw fallbackError;
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+      }
       attachStream(stream);
       setUrlConnected(false);
       setStatus("Camera ready");
@@ -215,9 +368,10 @@ export default function SmartAIPage() {
   }, []);
 
   const playPcm16 = useCallback(async (base64: string) => {
-    if (!speakerOn) return;
+    if (!speakerOnRef.current) return;
     const context = audioContextRef.current ?? new AudioContext();
     audioContextRef.current = context;
+    if (context.state === "suspended") await context.resume();
     const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
     const samples = new Int16Array(bytes.buffer);
     const audioBuffer = context.createBuffer(1, samples.length, 24000);
@@ -227,7 +381,7 @@ export default function SmartAIPage() {
     sourceNode.buffer = audioBuffer;
     sourceNode.connect(context.destination);
     sourceNode.start();
-  }, [speakerOn]);
+  }, []);
 
   const stopLive = useCallback(() => {
     if (frameTimerRef.current !== null) {
@@ -240,6 +394,10 @@ export default function SmartAIPage() {
     micTrackRef.current = null;
     socketRef.current?.close();
     socketRef.current = null;
+    if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+      void audioContextRef.current.close();
+    }
+    audioContextRef.current = null;
     setLive(false);
     setStatus("Session stopped");
   }, []);
@@ -267,8 +425,9 @@ export default function SmartAIPage() {
       socket.onopen = () => {
         socket.send(JSON.stringify({
           setup: {
-            model: "models/gemini-2.0-flash-live-001",
+            model: "models/gemini-3.8-flash",
             generationConfig: { responseModalities: ["AUDIO"] },
+            outputAudioTranscription: {},
             systemInstruction: {
               parts: [{ text: "You are Smart AI. Give concise, accessible, privacy-preserving assistance. Do not identify people. Distinguish observations from uncertainty." }],
             },
@@ -276,26 +435,48 @@ export default function SmartAIPage() {
         }));
       };
       socket.onmessage = (event) => {
-        void (async () => {
+        try {
           const message = JSON.parse(String(event.data)) as {
-            serverContent?: { modelTurn?: { parts?: Array<{ text?: string; inlineData?: { mimeType?: string; data?: string } }> }; turnComplete?: boolean };
+            serverContent?: {
+              modelTurn?: { parts?: Array<{ text?: string; inlineData?: { mimeType?: string; data?: string } }> };
+              outputTranscription?: { text?: string };
+              turnComplete?: boolean;
+            };
             setupComplete?: unknown;
+            error?: { message?: string; status?: string };
           };
+          if (message.error) {
+            const detail = message.error.message ?? "Gemini rejected the Live session.";
+            setNotice(message.error.status ? `${detail} (${message.error.status})` : detail);
+            setStatus("Live session failed");
+            socket.close();
+            return;
+          }
           if (message.setupComplete) {
             setLive(true);
             setStatus("Live session active");
           }
           const parts = message.serverContent?.modelTurn?.parts ?? [];
-          const text = parts.map((part) => part.text ?? "").join("").trim();
-          if (text) setTranscript((current) => current.includes("Connecting") ? text : `${current}\n${text}`);
+          const text = parts.map((part) => part.text ?? "").join("").trim()
+            || message.serverContent?.outputTranscription?.text?.trim()
+            || "";
+          if (text) {
+            setTranscript((current) => `${current ? `${current}\n\n` : ""}Smart AI: ${text}`);
+            void saveSessionLog("assistant", text);
+          }
           for (const part of parts) {
             if (part.inlineData?.mimeType?.startsWith("audio/") && part.inlineData.data) void playPcm16(part.inlineData.data);
           }
-        })();
+        } catch (error) {
+          setNotice(error instanceof Error ? `Live response could not be read: ${error.message}` : "Live response could not be read.");
+        }
       };
-      socket.onerror = () => setNotice("The Gemini Live connection encountered an error.");
+      socket.onerror = () => {
+        setNotice("Gemini Live connection failed. Check your network and API key, then try again.");
+        setStatus("Live connection error");
+      };
       socket.onclose = () => {
-        if (live) stopLive();
+        if (socketRef.current === socket) stopLive();
       };
 
       const audioContext = new AudioContext({ sampleRate: 16000 });
@@ -304,7 +485,7 @@ export default function SmartAIPage() {
       const processor = audioContext.createScriptProcessor(4096, 1, 1);
       processorRef.current = processor;
       processor.onaudioprocess = (audioEvent) => {
-        if (muted || socket.readyState !== WebSocket.OPEN) return;
+        if (mutedRef.current || socket.readyState !== WebSocket.OPEN) return;
         const input = audioEvent.inputBuffer.getChannelData(0);
         const pcm = new Int16Array(input.length);
         for (let i = 0; i < input.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, input[i] * 32767));
@@ -343,10 +524,10 @@ export default function SmartAIPage() {
     }
   };
 
-  const analyze = async () => {
+  const analyze = async (promptText = "") => {
     if (voiceLocked) {
       setNotice("Sensitive actions are locked. Say or enter your voice command.");
-      return;
+      return false;
     }
     setBusy(true);
     setNotice("");
@@ -356,7 +537,7 @@ export default function SmartAIPage() {
       const response = await fetch("/api/assist", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ mode, image, context }),
+        body: JSON.stringify({ mode, image, context, prompt: promptText }),
       });
       const payload = (await response.json()) as { text?: string; error?: string };
       if (!response.ok) throw new Error(payload.error ?? "Analysis could not be completed.");
@@ -364,14 +545,48 @@ export default function SmartAIPage() {
         title: modeLabels[mode],
         text: payload.text ?? "",
       });
-      setTranscript(payload.text ?? "");
+      setTranscript((current) => `${current ? `${current}\n\n` : ""}Smart AI: ${payload.text ?? ""}`);
+      void saveSessionLog("assistant", payload.text ?? "");
       setStatus("Analysis complete");
+      return true;
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Analysis failed.");
       setStatus("Analysis unavailable");
+      return false;
     } finally {
       setBusy(false);
     }
+  };
+
+  const sendPrompt = async () => {
+    const text = prompt.trim();
+    if (!text) return;
+    if (voiceLocked) {
+      setNotice("Sensitive actions are locked. Say or enter your voice command.");
+      return;
+    }
+    if (live) {
+      const socket = socketRef.current;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        setNotice("The Live session is reconnecting. Wait until it is connected, or stop it to send a scanner request.");
+        return;
+      }
+      setTranscript((current) => `${current ? `${current}\n\n` : ""}You: ${text}`);
+      void saveSessionLog("user", text);
+      try {
+        socket.send(JSON.stringify({ realtimeInput: { text } }));
+        setPrompt("");
+      } catch {
+        setNotice("The Live session could not send your prompt. Reconnect and try again.");
+      }
+      return;
+    }
+    setPromptBusy(true);
+    setTranscript((current) => `${current ? `${current}\n\n` : ""}You: ${text}`);
+    void saveSessionLog("user", text);
+    const sent = await analyze(text);
+    if (sent) setPrompt("");
+    setPromptBusy(false);
   };
 
   async function loadMemory(query = "") {
@@ -531,7 +746,7 @@ export default function SmartAIPage() {
             </button>
           </div>
 
-          <button className="analyze-button" onClick={analyze} disabled={busy}>
+          <button className="analyze-button" onClick={() => void analyze()} disabled={busy}>
             {busy ? <span className="spinner" /> : <Sparkles size={18} />}
             {busy ? "Analyzing…" : `Scan in ${modeLabels[mode]} mode`}
           </button>
@@ -613,6 +828,24 @@ export default function SmartAIPage() {
           </section>
         </aside>
       </section>
+
+      <form className="prompt-composer" onSubmit={(event) => {
+        event.preventDefault();
+        void sendPrompt();
+      }}>
+        <label htmlFor="smart-ai-prompt">Text Prompt</label>
+        <input
+          id="smart-ai-prompt"
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          placeholder={live ? "Ask Smart AI in your live session…" : `Ask about this scene in ${modeLabels[mode]} mode…`}
+          autoComplete="off"
+        />
+        <button type="submit" disabled={!prompt.trim() || promptBusy} aria-label="Send prompt">
+          {promptBusy ? <span className="spinner" /> : <Send size={18} />}
+          <span>{promptBusy ? "Sending" : "Send"}</span>
+        </button>
+      </form>
 
       {notice && (
         <div className="notice" role="status">

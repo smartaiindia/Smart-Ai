@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-export const MODEL = "gemini-2.0-flash";
+export const MODEL = "gemini-3.8-flash";
 
 export function requireGeminiKey(): { key: string | null; response: NextResponse | null } {
   const key = process.env.GEMINI_API_KEY;

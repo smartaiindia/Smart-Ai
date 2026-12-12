@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   const { key, response } = requireGeminiKey();
   if (!key) return response ?? NextResponse.json({ error: "AI is not configured." }, { status: 503 });
 
-  let body: { mode?: string; image?: string; context?: string };
+  let body: { mode?: string; image?: string; context?: string; prompt?: string };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -27,8 +27,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Image must be a supported image under 6 MB." }, { status: 413 });
   }
   const context = (body.context ?? "").trim().slice(0, 1500);
+  const prompt = (body.prompt ?? "").trim().slice(0, 1500);
   try {
-    const text = await generateText(key, `${prompts[mode]}\n\nUser context: ${context || "No additional context."}`, body.image);
+    const text = await generateText(
+      key,
+      `${prompts[mode]}\n\nIf no image is supplied, do not claim to see a scene; answer text-only requests using the user's context and request.\n\nUser context: ${context || "No additional context."}${prompt ? `\n\nUser request: ${prompt}` : ""}`,
+      body.image,
+    );
     return NextResponse.json({ text });
   } catch (error) {
     console.error("Smart AI assist request failed", error);
