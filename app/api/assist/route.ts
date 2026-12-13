@@ -18,12 +18,22 @@ export const POST = withApiErrors("assist", async (request: Request) => {
 
   let body: { mode?: string; image?: string; context?: string; prompt?: string };
   try {
-    body = (await request.json()) as typeof body;
+    const payload: unknown = await request.json();
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = payload as typeof body;
   } catch {
     return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
   }
   const mode = body.mode ?? "ask";
   if (!prompts[mode]) return NextResponse.json({ error: "Unsupported assistant mode." }, { status: 400 });
+  if (body.image !== undefined && body.image !== null && typeof body.image !== "string") {
+    return NextResponse.json({ error: "Image must be a base64 data URL." }, { status: 400 });
+  }
+  if ((body.context !== undefined && typeof body.context !== "string") || (body.prompt !== undefined && typeof body.prompt !== "string")) {
+    return NextResponse.json({ error: "Context and prompt must be text." }, { status: 400 });
+  }
   if (body.image && (body.image.length > 8_000_000 || !body.image.startsWith("data:image/"))) {
     return NextResponse.json({ error: "Image must be a supported image under 6 MB." }, { status: 413 });
   }
@@ -39,7 +49,9 @@ export const POST = withApiErrors("assist", async (request: Request) => {
   } catch (error) {
     console.error("Smart AI assist request failed", error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "The AI request failed." },
+      { error: error instanceof Error && error.name === "TimeoutError"
+        ? "The AI request timed out. Please try again."
+        : error instanceof Error ? error.message : "The AI request failed." },
       { status: 502 },
     );
   }

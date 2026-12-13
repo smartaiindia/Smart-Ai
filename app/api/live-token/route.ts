@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { GEMINI_MODEL } from "@/lib/gemini-models";
+import { LIVE_MODEL } from "@/lib/gemini-models";
 import { requireGeminiKey } from "@/lib/server/gemini";
 import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
 
 export const runtime = "nodejs";
+export const maxDuration = 15;
 
 export const POST = withApiErrors("live token", async () => {
   const { key, response } = requireGeminiKey();
@@ -17,11 +18,12 @@ export const POST = withApiErrors("live token", async () => {
         expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
         newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
         liveConnectConstraints: {
-          model: GEMINI_MODEL,
-          config: { responseModalities: ["AUDIO"], outputAudioTranscription: {} },
+          model: LIVE_MODEL,
+          config: { responseModalities: ["AUDIO"], inputAudioTranscription: {}, outputAudioTranscription: {} },
         },
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
     });
     const responseText = await result.text();
     let payload: { name?: string; error?: { message?: string; status?: string } };
@@ -42,7 +44,9 @@ export const POST = withApiErrors("live token", async () => {
   } catch (error) {
     console.error("Smart AI live token request failed", error);
     return NextResponse.json({
-      error: error instanceof Error ? `Unable to reach Gemini Live: ${error.message}` : "Unable to reach Gemini Live right now.",
+      error: error instanceof Error && error.name === "TimeoutError"
+        ? "Gemini Live token request timed out. Please try again."
+        : error instanceof Error ? `Unable to reach Gemini Live: ${error.message}` : "Unable to reach Gemini Live right now.",
     }, { status: 502 });
   }
 });

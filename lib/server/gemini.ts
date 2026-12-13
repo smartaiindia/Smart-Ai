@@ -33,6 +33,7 @@ export async function generateText(apiKey: string, prompt: string, image?: strin
         generationConfig: { temperature: 0.35, maxOutputTokens: 700 },
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
     },
   );
   const responseText = await response.text();

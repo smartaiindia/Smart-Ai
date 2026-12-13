@@ -12,8 +12,10 @@ export function withApiErrors<Args extends unknown[]>(
     } catch (error) {
       console.error(`Smart AI ${route} API request failed`, error);
       return NextResponse.json(
-        { error: error instanceof Error ? error.message : "An unexpected server error occurred." },
-        { status: 500 },
+        { error: error instanceof Error && error.name === "TimeoutError"
+          ? "The upstream service timed out. Please try again."
+          : error instanceof Error ? error.message : "An unexpected server error occurred." },
+        { status: error instanceof Error && error.name === "TimeoutError" ? 502 : 500 },
       );
     }
   };

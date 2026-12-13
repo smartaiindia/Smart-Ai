@@ -2,15 +2,14 @@
 
 import {
   AudioLines, BadgeCheck, Camera, ChevronDown, CircleStop, Crown, History,
-  LockKeyhole, Mic, MicOff, MonitorUp, Play, RotateCcw, Search, Send, Settings,
+  LockKeyhole, Mic, MicOff, MonitorUp, RotateCcw, Search, Send, Settings,
   ShieldAlert, ShoppingBag, Sparkles, Square, UnlockKeyhole, Volume2, VolumeX,
-  Wifi, WifiOff,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { GEMINI_MODEL } from "@/lib/gemini-models";
+import { LIVE_MODEL } from "@/lib/gemini-models";
 
 type Mode = "truth" | "price" | "awareness" | "ask";
-type Source = "camera" | "screen" | "url";
+type Source = "camera" | "screen";
 type MemoryItem = {
   id: string;
   title: string;
@@ -72,17 +71,17 @@ export default function SmartAIPage() {
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const frameTimerRef = useRef<number | null>(null);
   const micTrackRef = useRef<MediaStreamTrack | null>(null);
+  const liveTimeoutRef = useRef<number | null>(null);
 
   const [source, setSource] = useState<Source>("camera");
   const [camera, setCamera] = useState<"environment" | "user">("environment");
-  const [streamUrl, setStreamUrl] = useState("");
-  const [urlConnected, setUrlConnected] = useState(false);
-  const [mode, setMode] = useState<Mode>("truth");
+  const [mode, setMode] = useState<Mode>("ask");
   const [live, setLive] = useState(false);
+  const [liveConnecting, setLiveConnecting] = useState(false);
   const [muted, setMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [status, setStatus] = useState("Ready");
-  const [transcript, setTranscript] = useState("Start a live session to receive responses.");
+  const [transcript, setTranscript] = useState("Ask about anything in the camera or shared screen.");
   const [context, setContext] = useState("");
   const [busy, setBusy] = useState(false);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
@@ -99,13 +98,12 @@ export default function SmartAIPage() {
   const [sessionId, setSessionId] = useState("");
   const [sessionReady, setSessionReady] = useState(false);
   const [sessionStorageMode, setSessionStorageMode] = useState<"loading" | "cloud" | "local" | "error">("loading");
-  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const mutedRef = useRef(muted);
   const speakerOnRef = useRef(speakerOn);
 
   const applyPreferences = useCallback((preferences: SessionPreferences) => {
     if (["truth", "price", "awareness", "ask"].includes(preferences.mode)) setMode(preferences.mode);
-    if (["camera", "screen", "url"].includes(preferences.source)) setSource(preferences.source);
+    if (["camera", "screen"].includes(preferences.source)) setSource(preferences.source);
     if (preferences.camera === "environment" || preferences.camera === "user") setCamera(preferences.camera);
     if (typeof preferences.muted === "boolean") setMuted(preferences.muted);
     if (typeof preferences.speakerOn === "boolean") setSpeakerOn(preferences.speakerOn);
@@ -124,19 +122,6 @@ export default function SmartAIPage() {
 
   useEffect(() => {
     void loadMemory();
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void fetch("/api/health", { cache: "no-store" })
-      .then((response) => readApiPayload<{ services?: { gemini?: boolean } }>(response, "Health API"))
-      .then((payload) => {
-        if (active) setGeminiConfigured(Boolean(payload.services?.gemini));
-      })
-      .catch(() => {
-        if (active) setGeminiConfigured(null);
-      });
-    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -320,7 +305,6 @@ export default function SmartAIPage() {
         }
       }
       attachStream(stream);
-      setUrlConnected(false);
       setStatus("Camera ready");
       setNotice("");
     } catch (error) {
@@ -332,9 +316,9 @@ export default function SmartAIPage() {
   }, [attachStream, camera]);
 
   useEffect(() => {
-    if (source === "camera" && !live) void startCamera();
+    if (source === "camera") void startCamera();
     if (source !== "camera") stopTracks();
-  }, [source, camera, startCamera, stopTracks, live]);
+  }, [source, camera, startCamera, stopTracks]);
 
   const startScreen = async () => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -350,6 +334,7 @@ export default function SmartAIPage() {
       });
       attachStream(stream);
       stream.getVideoTracks()[0]?.addEventListener("ended", () => {
+        stopTracks();
         setStatus("Screen sharing stopped");
         setNotice("Screen sharing ended.");
       }, { once: true });
@@ -361,24 +346,6 @@ export default function SmartAIPage() {
         : "Screen sharing could not be started.");
       setStatus("Screen unavailable");
     }
-  };
-
-  const connectUrl = () => {
-    let url: URL;
-    try {
-      url = new URL(streamUrl);
-    } catch {
-      setNotice("Enter a complete HTTP or HTTPS stream URL.");
-      return;
-    }
-    if (!["http:", "https:"].includes(url.protocol)) {
-      setNotice("Only HTTP and HTTPS stream URLs are supported.");
-      return;
-    }
-    stopTracks();
-    setUrlConnected(true);
-    setStatus("External stream preview");
-    setNotice("The preview may not support secure capture when the stream owner blocks cross-origin access.");
   };
 
   const captureFrame = useCallback((): string | null => {
@@ -412,9 +379,14 @@ export default function SmartAIPage() {
   }, []);
 
   const stopLive = useCallback(() => {
+    setLiveConnecting(false);
     if (frameTimerRef.current !== null) {
       window.clearInterval(frameTimerRef.current);
       frameTimerRef.current = null;
+    }
+    if (liveTimeoutRef.current !== null) {
+      window.clearTimeout(liveTimeoutRef.current);
+      liveTimeoutRef.current = null;
     }
     processorRef.current?.disconnect();
     processorRef.current = null;
@@ -435,13 +407,16 @@ export default function SmartAIPage() {
       stopLive();
       return;
     }
+    if (liveConnecting) return;
+    setLiveConnecting(true);
     setStatus("Starting Smart AI...");
     setTranscript("Connecting to Gemini Live...");
     try {
+      if (!streamRef.current && source === "camera") await startCamera();
+      if (!streamRef.current) throw new Error("Start the camera or share your screen before speaking.");
       const tokenResponse = await fetch("/api/live-token", { method: "POST" });
       const tokenPayload = await readApiPayload<{ token?: string; error?: string }>(tokenResponse, "Gemini Live API");
       const serverHasGeminiKey = tokenResponse.status !== 503;
-      setGeminiConfigured(serverHasGeminiKey);
       if (!tokenResponse.ok || !tokenPayload.token) throw new Error(tokenPayload.error ?? "Gemini Live is not configured.");
 
       const mic = await navigator.mediaDevices?.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
@@ -453,12 +428,19 @@ export default function SmartAIPage() {
       );
       let setupComplete = false;
       socketRef.current = socket;
+      liveTimeoutRef.current = window.setTimeout(() => {
+        if (!setupComplete) {
+          setNotice("Gemini Live did not finish connecting. Check Live API access and try again.");
+          socket.close();
+        }
+      }, 15_000);
       socket.onopen = () => {
         try {
           socket.send(JSON.stringify({
             setup: {
-              model: GEMINI_MODEL,
+              model: LIVE_MODEL,
               generationConfig: { responseModalities: ["AUDIO"] },
+              inputAudioTranscription: {},
               outputAudioTranscription: {},
               systemInstruction: {
                 parts: [{ text: "You are Smart AI. Give concise, accessible, privacy-preserving assistance. Do not identify people. Distinguish observations from uncertainty." }],
@@ -476,6 +458,7 @@ export default function SmartAIPage() {
           const message = JSON.parse(String(event.data)) as {
             serverContent?: {
               modelTurn?: { parts?: Array<{ text?: string; inlineData?: { mimeType?: string; data?: string } }> };
+              inputTranscription?: { text?: string };
               outputTranscription?: { text?: string };
               turnComplete?: boolean;
             };
@@ -491,6 +474,11 @@ export default function SmartAIPage() {
           }
           if (message.setupComplete) {
             setupComplete = true;
+            setLiveConnecting(false);
+            if (liveTimeoutRef.current !== null) {
+              window.clearTimeout(liveTimeoutRef.current);
+              liveTimeoutRef.current = null;
+            }
             setLive(true);
             setStatus("Live session active");
           }
@@ -498,6 +486,11 @@ export default function SmartAIPage() {
           const text = parts.map((part) => part.text ?? "").join("").trim()
             || message.serverContent?.outputTranscription?.text?.trim()
             || "";
+          const userText = message.serverContent?.inputTranscription?.text?.trim();
+          if (userText) {
+            setTranscript((current) => `${current ? `${current}\n\n` : ""}You: ${userText}`);
+            void saveSessionLog("user", userText);
+          }
           if (text) {
             setTranscript((current) => `${current ? `${current}\n\n` : ""}Smart AI: ${text}`);
             void saveSessionLog("assistant", text);
@@ -516,6 +509,7 @@ export default function SmartAIPage() {
         setStatus("Live connection error");
       };
       socket.onclose = (event) => {
+        setLiveConnecting(false);
         if (socketRef.current === socket) stopLive();
         if (event.code !== 1000) {
           const phase = setupComplete ? "during the session" : "before the session started";
@@ -533,7 +527,7 @@ export default function SmartAIPage() {
       const processor = audioContext.createScriptProcessor(4096, 1, 1);
       processorRef.current = processor;
       processor.onaudioprocess = (audioEvent) => {
-        if (mutedRef.current || socket.readyState !== WebSocket.OPEN) return;
+        if (mutedRef.current || !setupComplete || socket.readyState !== WebSocket.OPEN) return;
         const input = audioEvent.inputBuffer.getChannelData(0);
         const pcm = new Int16Array(input.length);
         for (let i = 0; i < input.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, input[i] * 32767));
@@ -548,7 +542,7 @@ export default function SmartAIPage() {
       processor.connect(audioContext.destination);
 
       frameTimerRef.current = window.setInterval(() => {
-        if (socket.readyState !== WebSocket.OPEN) return;
+        if (!setupComplete || socket.readyState !== WebSocket.OPEN) return;
         const frame = captureFrame();
         if (frame) {
           const data = frame.split(",")[1];
@@ -558,6 +552,7 @@ export default function SmartAIPage() {
         }
       }, 1000);
     } catch (error) {
+      setLiveConnecting(false);
       stopLive();
       setNotice(error instanceof Error ? error.message : "Could not start the live session.");
       setTranscript("Session unavailable.");
@@ -581,14 +576,14 @@ export default function SmartAIPage() {
     setNotice("");
     setStatus("Analyzing...");
     try {
-      const image = source === "url" ? null : captureFrame();
+      const image = captureFrame();
+      if (!image) throw new Error("The live preview is not ready yet. Wait for the camera or shared screen to appear, then try again.");
       const response = await fetch("/api/assist", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode, image, context, prompt: promptText }),
       });
       const payload = await readApiPayload<{ text?: string; error?: string }>(response, "Assistant API");
-      if (response.status === 503) setGeminiConfigured(false);
       if (!response.ok) throw new Error(payload.error ?? "Analysis could not be completed.");
       setAnalysis({
         title: modeLabels[mode],
@@ -719,191 +714,119 @@ export default function SmartAIPage() {
   return (
     <main className="app-shell">
       <header className="topbar">
-        <button className="brand" aria-label="Smart AI home" onClick={() => setMode("truth")}>
-          <span className="brand-mark"><Sparkles size={18} /></span>
-          <span>Smart AI</span>
-        </button>
+        <div className="brand"><span className="brand-mark"><Sparkles size={18} /></span><span>Smart AI</span></div>
         <div className="top-actions">
-          <span className={`live-pill ${live ? "active" : ""}`}>
-            {live ? <Wifi size={13} /> : <WifiOff size={13} />}
-            {live ? "LIVE" : "STANDBY"}
-          </span>
+          <span className={`live-pill ${live ? "active" : ""}`}><span className={live ? "record-dot" : "idle-dot"} />{live ? "LIVE" : status}</span>
           <button className="icon-button" aria-label="Install Smart AI" onClick={installPwa}><Settings size={19} /></button>
         </div>
       </header>
 
       <section className="workspace">
-        <div className="vision-column">
-          <div className="vision-card">
-            <video
-              ref={videoRef}
-              className={source === "url" ? "hidden-video" : ""}
-              playsInline
-              autoPlay
-              muted
-            />
-            {source === "url" && urlConnected && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img className="stream-preview" src={streamUrl} alt="External camera stream preview" />
-            )}
-            {source === "url" && !urlConnected && (
-              <div className="empty-vision">
-                <MonitorUp size={36} />
-                <strong>External camera</strong>
-                <span>Enter a stream URL below</span>
-              </div>
-            )}
-            {source === "camera" && <div className="scan-grid" aria-hidden />}
-            <div className="vision-status"><span className={live ? "record-dot" : "idle-dot"} />{status}</div>
-            {source === "camera" && (
-              <button className="flip-button" onClick={() => setCamera(camera === "environment" ? "user" : "environment")} aria-label="Switch camera">
-                <RotateCcw size={18} />
-              </button>
-            )}
-          </div>
-
-          <div className="source-tabs" role="tablist" aria-label="Video source">
-            <button className={source === "camera" ? "active" : ""} onClick={() => setSource("camera")}><Camera size={17} />Camera</button>
-            <button className={source === "screen" ? "active" : ""} onClick={() => setSource("screen")}><MonitorUp size={17} />Screen</button>
-            <button className={source === "url" ? "active" : ""} onClick={() => setSource("url")}><Wifi size={17} />Stream URL</button>
-          </div>
-
-          {source === "screen" && (
-            <button className="full-control" onClick={startScreen}><MonitorUp size={17} />Start screen sharing</button>
-          )}
-          {source === "url" && (
-            <div className="url-row">
-              <input value={streamUrl} onChange={(event) => setStreamUrl(event.target.value)} placeholder="https://camera.example/live.mjpg" aria-label="External stream URL" />
-              <button onClick={connectUrl}>Connect</button>
-            </div>
-          )}
-
-          <label className="context-row">
-            <span>Context</span>
-            <input value={context} onChange={(event) => setContext(event.target.value)} placeholder="Optional location, item name, currency, or question" aria-label="Analysis context" />
-          </label>
-
-          <div className="mode-grid" role="radiogroup" aria-label="Assistant mode">
-            <button className={mode === "truth" ? "active" : ""} onClick={() => setMode("truth")} role="radio" aria-checked={mode === "truth"}>
-              <BadgeCheck size={20} /><span>Truth &<br />Quality</span>
-            </button>
-            <button className={mode === "price" ? "active" : ""} onClick={() => setMode("price")} role="radio" aria-checked={mode === "price"}>
-              <ShoppingBag size={20} /><span>Live<br />Price</span>
-            </button>
-            <button className={mode === "awareness" ? "active" : ""} onClick={() => setMode("awareness")} role="radio" aria-checked={mode === "awareness"}>
-              <ShieldAlert size={20} /><span>Situational<br />Awareness</span>
-            </button>
-          </div>
-
-          <button className="analyze-button" onClick={() => void analyze()} disabled={busy}>
-            {busy ? <span className="spinner" /> : <Sparkles size={18} />}
-            {busy ? "Analyzing…" : `Scan in ${modeLabels[mode]} mode`}
-          </button>
+        <div className="source-tabs" role="tablist" aria-label="Visual source">
+          <button className={source === "camera" ? "active" : ""} role="tab" aria-selected={source === "camera"} onClick={() => {
+            if (source !== "camera") setSource("camera");
+            else if (!streamRef.current) void startCamera();
+          }}><Camera size={17} />Camera</button>
+          <button className={source === "screen" ? "active" : ""} role="tab" aria-selected={source === "screen"} onClick={() => {
+            setSource("screen");
+            void startScreen();
+          }}><MonitorUp size={17} />Screen</button>
         </div>
 
-        <aside className="side-column">
-          <section className="panel session-panel">
-            <div className="panel-heading">
-              <div><span className="eyebrow">Gemini Live</span><h2>Live session</h2></div>
-              <span className={`connection ${live || geminiConfigured === true ? "active" : ""}`}>
-                {live ? "Connected" : geminiConfigured === true ? "Gemini ready" : geminiConfigured === false ? "Key missing" : "Checking"}
-              </span>
+        <div className={`vision-card ${source === "screen" ? "screen-preview" : ""}`}>
+          <video ref={videoRef} playsInline autoPlay muted />
+          {!streamRef.current && (
+            <div className="empty-vision">
+              {source === "camera" ? <Camera size={34} /> : <MonitorUp size={34} />}
+              <strong>{source === "camera" ? "Camera preview" : "Share your screen"}</strong>
+              <span>{source === "camera" ? "Allow camera access to get started" : "Choose a window or screen to share"}</span>
             </div>
-            <div className="transport">
-              <button className="transport-main" onClick={startLive} aria-label={live ? "Stop live session" : "Start live session"}>
-                {live ? <Square size={19} fill="currentColor" /> : <Play size={22} fill="currentColor" />}
-                {live ? "Stop" : "Start"}
-              </button>
-              <button className={muted ? "transport-control active" : "transport-control"} onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>
-                {muted ? <MicOff size={19} /> : <Mic size={19} />}
-              </button>
-              <button className={speakerOn ? "transport-control" : "transport-control active"} onClick={() => setSpeakerOn((value) => !value)} aria-label={speakerOn ? "Mute audio" : "Enable audio"}>
-                {speakerOn ? <Volume2 size={19} /> : <VolumeX size={19} />}
-              </button>
-              <button className="transport-control" onClick={interrupt} disabled={!live} aria-label="Interrupt response"><CircleStop size={19} /></button>
-            </div>
-          </section>
+          )}
+          <div className="scan-grid" aria-hidden />
+          <div className="vision-status"><span className={live ? "record-dot" : "idle-dot"} />{status}</div>
+          {source === "camera" && (
+            <button className="flip-button" onClick={() => setCamera(camera === "environment" ? "user" : "environment")} aria-label="Switch camera">
+              <RotateCcw size={18} />
+            </button>
+          )}
+        </div>
 
-          <section className="panel transcript-panel">
-            <div className="panel-heading compact">
-              <h2><AudioLines size={17} />Live response</h2>
-              <button className="text-button" onClick={() => setTranscript("")}>Clear</button>
-            </div>
-            <div className="transcript" aria-live="polite">{transcript}</div>
-          </section>
+        <section className="conversation panel">
+          <div className="panel-heading compact">
+            <h2><AudioLines size={17} />Conversation</h2>
+            <button className="text-button" onClick={() => setTranscript("")}>Clear</button>
+          </div>
+          <div className="transcript" aria-live="polite">{transcript}</div>
+        </section>
 
+        <div className="live-controls">
+          <button className={`transport-main ${live ? "is-live" : ""}`} onClick={startLive} disabled={liveConnecting} aria-label={live ? "Stop voice conversation" : "Start voice conversation"}>
+            {live ? <Square size={18} fill="currentColor" /> : <Mic size={18} />}
+            {live ? "End voice" : liveConnecting ? "Connecting…" : "Start speaking"}
+          </button>
+          {live && <button className="transport-control" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>{muted ? <MicOff size={19} /> : <Mic size={19} />}</button>}
+          {live && <button className="transport-control" onClick={interrupt} disabled={!live} aria-label="Interrupt response"><CircleStop size={19} /></button>}
+        </div>
+
+        <details className="advanced-options">
+          <summary>More options</summary>
+          <label className="context-row">
+            <span>Context</span>
+            <input value={context} onChange={(event) => setContext(event.target.value)} placeholder="Location, item, currency, or project details" aria-label="Additional context" />
+          </label>
+          <div className="mode-grid" role="radiogroup" aria-label="Assistant focus">
+            <button className={mode === "ask" ? "active" : ""} onClick={() => setMode("ask")} role="radio" aria-checked={mode === "ask"}><Sparkles size={19} /><span>General</span></button>
+            <button className={mode === "price" ? "active" : ""} onClick={() => setMode("price")} role="radio" aria-checked={mode === "price"}><ShoppingBag size={19} /><span>Price</span></button>
+            <button className={mode === "truth" ? "active" : ""} onClick={() => setMode("truth")} role="radio" aria-checked={mode === "truth"}><BadgeCheck size={19} /><span>Quality</span></button>
+            <button className={mode === "awareness" ? "active" : ""} onClick={() => setMode("awareness")} role="radio" aria-checked={mode === "awareness"}><ShieldAlert size={19} /><span>Awareness</span></button>
+          </div>
+          <button className="analyze-button" onClick={() => void analyze()} disabled={busy}>
+            {busy ? <span className="spinner" /> : <Sparkles size={18} />}{busy ? "Analyzing…" : `Analyze in ${modeLabels[mode]} mode`}
+          </button>
           {analysis && (
-            <section className={`panel result-card ${analysis.title === "Situational" ? "warning" : ""}`}>
-              <div className="panel-heading compact">
-                <h2>{analysis.title === "Situational" ? <ShieldAlert size={17} /> : <BadgeCheck size={17} />}{analysis.title} result</h2>
-              </div>
+            <section className="panel result-card">
+              <div className="panel-heading compact"><h2><BadgeCheck size={17} />{analysis.title} result</h2></div>
               <p>{analysis.text}</p>
-              <button className="save-button" onClick={saveMemory}><History size={16} />Save to memory</button>
+              <button className="save-button" onClick={saveMemory}><History size={16} />Save result</button>
             </section>
           )}
-
           <section className="panel memory-panel">
-            <div className="panel-heading compact">
-              <h2><History size={17} />Live memory</h2>
-              <span className={memoryConfigured ? "memory-state cloud" : "memory-state"}>{memoryConfigured ? "Cloud" : "Local"}</span>
-            </div>
-            <div className="search-row">
-              <Search size={16} />
-              <input value={memoryQuery} onChange={(event) => setMemoryQuery(event.target.value)} onKeyDown={(event) => event.key === "Enter" && loadMemory(memoryQuery)} placeholder="Search memory" aria-label="Search memory" />
-              <button onClick={() => loadMemory(memoryQuery)} aria-label="Search"><Send size={15} /></button>
-            </div>
+            <div className="panel-heading compact"><h2><History size={17} />Memory</h2><span className={memoryConfigured ? "memory-state cloud" : "memory-state"}>{memoryConfigured ? "Cloud" : "Local"}</span></div>
+            <div className="search-row"><Search size={16} /><input value={memoryQuery} onChange={(event) => setMemoryQuery(event.target.value)} onKeyDown={(event) => event.key === "Enter" && loadMemory(memoryQuery)} placeholder="Search saved answers" aria-label="Search memory" /><button onClick={() => loadMemory(memoryQuery)} aria-label="Search"><Send size={15} /></button></div>
             <div className="memory-list">
-              {memories.length === 0 ? (
-                <p className="empty-memory">No saved memories yet.</p>
-              ) : memories.slice(0, 6).map((item) => (
+              {memories.length === 0 ? <p className="empty-memory">No saved memories yet.</p> : memories.slice(0, 6).map((item) => (
                 <button key={item.id} className="memory-item" onClick={() => setAnalysis({ title: modeLabels[item.mode as Mode] ?? "Memory", text: item.summary })}>
                   <span className="memory-icon"><Crown size={14} /></span>
-                  <span><strong>{item.title}</strong><small>{new Date(item.created_at).toLocaleDateString()}</small></span>
-                  <ChevronDown size={14} />
+                  <span><strong>{item.title}</strong><small>{new Date(item.created_at).toLocaleDateString()}</small></span><ChevronDown size={14} />
                 </button>
               ))}
             </div>
-            <button className="save-button subtle" onClick={saveMemory}><History size={16} />Save current result</button>
+            <button className="save-button subtle" onClick={saveMemory}><History size={16} />Save current answer</button>
           </section>
-
           <section className="panel voice-panel">
-            <div className="panel-heading compact">
-              <h2>{voiceLocked ? <LockKeyhole size={17} /> : <UnlockKeyhole size={17} />}Voice command lock</h2>
-              <button className={`lock-toggle ${voiceLocked ? "locked" : ""}`} onClick={toggleLock}>{voiceLocked ? "Locked" : "Unlocked"}</button>
-            </div>
-            <label>
-              <span>Unlock phrase</span>
-              <input value={voicePhrase} onChange={(event) => setVoicePhrase(event.target.value)} disabled={voiceLocked} />
-            </label>
+            <div className="panel-heading compact"><h2>{voiceLocked ? <LockKeyhole size={17} /> : <UnlockKeyhole size={17} />}Voice lock</h2><button className={`lock-toggle ${voiceLocked ? "locked" : ""}`} onClick={toggleLock}>{voiceLocked ? "Locked" : "Unlocked"}</button></div>
+            <label><span>Unlock phrase</span><input value={voicePhrase} onChange={(event) => setVoicePhrase(event.target.value)} disabled={voiceLocked} /></label>
             <small>{commandStatus}. Sensitive actions require this unlock phrase.</small>
           </section>
-        </aside>
+          <div className="audio-options">
+            <button className="transport-control" onClick={() => setSpeakerOn((value) => !value)} aria-label={speakerOn ? "Mute audio" : "Enable audio"}>{speakerOn ? <Volume2 size={19} /> : <VolumeX size={19} />}</button>
+            <span>{speakerOn ? "Spoken answers on" : "Spoken answers off"}</span>
+          </div>
+        </details>
       </section>
 
       <form className="prompt-composer" onSubmit={(event) => {
         event.preventDefault();
         void sendPrompt();
       }}>
-        <label htmlFor="smart-ai-prompt">Text Prompt</label>
-        <input
-          id="smart-ai-prompt"
-          value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
-          placeholder={live ? "Ask Smart AI in your live session…" : `Ask about this scene in ${modeLabels[mode]} mode…`}
-          autoComplete="off"
-        />
-        <button type="submit" disabled={!prompt.trim() || promptBusy} aria-label="Send prompt">
-          {promptBusy ? <span className="spinner" /> : <Send size={18} />}
-          <span>{promptBusy ? "Sending" : "Send"}</span>
+        <button type="button" className={`composer-mic ${live ? "active" : ""}`} onClick={startLive} disabled={liveConnecting} aria-label={live ? "Stop voice conversation" : "Start voice conversation"}>
+          {live ? <Square size={18} fill="currentColor" /> : liveConnecting ? <span className="spinner" /> : <Mic size={19} />}
         </button>
+        <input id="smart-ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask about what you see…" autoComplete="off" aria-label="Ask about the current view" />
+        <button type="submit" disabled={!prompt.trim() || promptBusy} aria-label="Send prompt">{promptBusy ? <span className="spinner" /> : <Send size={18} />}</button>
       </form>
 
-      {notice && (
-        <div className="notice" role="status">
-          <span>{notice}</span>
-          <button onClick={() => setNotice("")} aria-label="Dismiss">×</button>
-        </div>
-      )}
+      {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss">×</button></div>}
     </main>
   );
 }

@@ -7,6 +7,14 @@ export function getSupabase(extraHeaders?: Record<string, string>) {
 
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    global: extraHeaders ? { headers: extraHeaders } : undefined,
+    global: {
+      headers: extraHeaders,
+      fetch: (input, init) => fetch(input, {
+        ...init,
+        signal: init?.signal
+          ? AbortSignal.any([init.signal, AbortSignal.timeout(8_000)])
+          : AbortSignal.timeout(8_000),
+      }),
+    },
   });
 }

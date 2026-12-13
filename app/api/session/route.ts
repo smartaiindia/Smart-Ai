@@ -43,11 +43,22 @@ export const POST = withApiErrors("session", async (request: Request) => {
     settings?: Record<string, unknown>;
   };
   try {
-    body = (await request.json()) as typeof body;
+    const payload: unknown = await request.json();
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return NextResponse.json({ error: "Request body must be a JSON object." }, { status: 400 });
+    }
+    body = payload as typeof body;
   } catch {
     return NextResponse.json({ error: "Request body must be valid JSON." }, { status: 400 });
   }
 
+  if ((body.sessionId !== undefined && typeof body.sessionId !== "string")
+    || (body.type !== undefined && typeof body.type !== "string")
+    || (body.role !== undefined && typeof body.role !== "string")
+    || (body.content !== undefined && typeof body.content !== "string")
+    || (body.mode !== undefined && typeof body.mode !== "string")) {
+    return NextResponse.json({ error: "Session fields have invalid types." }, { status: 400 });
+  }
   const sessionId = body.sessionId?.trim();
   if (!sessionId || !SESSION_ID_PATTERN.test(sessionId)) {
     return NextResponse.json({ error: "A valid session ID is required." }, { status: 400 });
