@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { LIVE_MODEL, requireGeminiKey } from "@/lib/server/gemini";
+import { GEMINI_MODEL } from "@/lib/gemini-models";
+import { requireGeminiKey } from "@/lib/server/gemini";
 import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
 
 export const runtime = "nodejs";
@@ -16,7 +17,7 @@ export const POST = withApiErrors("live token", async () => {
         expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
         newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
         liveConnectConstraints: {
-          model: LIVE_MODEL,
+          model: GEMINI_MODEL,
           config: { responseModalities: ["AUDIO"], outputAudioTranscription: {} },
         },
       }),
@@ -28,7 +29,7 @@ export const POST = withApiErrors("live token", async () => {
       payload = JSON.parse(responseText) as typeof payload;
     } catch {
       return NextResponse.json({
-        error: `Gemini Live returned a non-JSON response (HTTP ${result.status}). Check GEMINI_API_KEY, API access, and the Live model configuration.`,
+        error: `Gemini Live returned a non-JSON response (upstream HTTP ${result.status}). Check the Google API endpoint and Live model availability.`,
       }, { status: 502 });
     }
     if (!result.ok || !payload.name) {

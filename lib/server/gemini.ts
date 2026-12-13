@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-
-export const TEXT_MODEL = "models/gemini-2.5-flash";
-export const LIVE_MODEL = "models/gemini-2.5-flash-native-audio-preview-12-2025";
+import { GEMINI_MODEL } from "@/lib/gemini-models";
 
 export function requireGeminiKey(): { key: string | null; response: NextResponse | null } {
   const key = process.env.GEMINI_API_KEY?.trim();
@@ -26,7 +24,7 @@ export async function generateText(apiKey: string, prompt: string, image?: strin
   }
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/${TEXT_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -45,7 +43,7 @@ export async function generateText(apiKey: string, prompt: string, image?: strin
   try {
     result = JSON.parse(responseText) as typeof result;
   } catch {
-    throw new Error(`Gemini returned a non-JSON response (HTTP ${response.status}). Check the API key and model configuration.`);
+    throw new Error(`Gemini returned a non-JSON response (upstream HTTP ${response.status}). Check the Google API endpoint and selected model.`);
   }
   if (!response.ok) throw new Error(result.error?.message ?? "Gemini could not complete the request.");
   const text = result.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim();

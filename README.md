@@ -12,7 +12,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set `GEMINI_API_KEY` in `.env.local` for Gemini features. Supabase memory is optional:
+Set `GEMINI_API_KEY` in `.env.local` for Gemini features. Generate it in the matching Google AI Studio project `gen-lang-client-0313393870` (project number `845600860182`). Keep it server-side. Supabase memory is optional:
 
 1. Create a Supabase project.
 2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The key accepts either the legacy anon JWT or a new `sb_publishable_...` key.
@@ -24,9 +24,9 @@ Session settings and conversation history are stored per browser session in Supa
 
 ## Vercel
 
-Import `smartolindia/Smart-Ai` in Vercel and configure:
+Import `smartaiindia/Smart-Ai` in Vercel and configure:
 
-- `GEMINI_API_KEY` (server-only)
+- `GEMINI_API_KEY` from AI Studio project `gen-lang-client-0313393870` / `845600860182` (server-only)
 - `NEXT_PUBLIC_SUPABASE_URL` (optional)
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY` (optional)
 

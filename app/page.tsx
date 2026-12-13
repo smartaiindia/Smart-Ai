@@ -7,6 +7,7 @@ import {
   Wifi, WifiOff,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { GEMINI_MODEL } from "@/lib/gemini-models";
 
 type Mode = "truth" | "price" | "awareness" | "ask";
 type Source = "camera" | "screen" | "url";
@@ -48,12 +49,18 @@ const demoMemories: MemoryItem[] = [
   },
 ];
 
-async function readApiPayload<T>(response: Response): Promise<T> {
+async function readApiPayload<T>(response: Response, endpoint: string): Promise<T> {
   const text = await response.text();
+  if (!text.trim()) {
+    throw new Error(`${endpoint} returned an empty response (HTTP ${response.status}). Verify that the deployment is serving its API routes.`);
+  }
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new Error(`The server returned an invalid response (HTTP ${response.status}). Please try again.`);
+    if (response.status === 404) {
+      throw new Error(`${endpoint} was not found (HTTP 404). Check the deployed API routes; this is not a Gemini API-key configuration error.`);
+    }
+    throw new Error(`${endpoint} returned a non-JSON response (HTTP ${response.status}). Check the deployed API route and try again.`);
   }
 }
 
@@ -92,6 +99,7 @@ export default function SmartAIPage() {
   const [sessionId, setSessionId] = useState("");
   const [sessionReady, setSessionReady] = useState(false);
   const [sessionStorageMode, setSessionStorageMode] = useState<"loading" | "cloud" | "local" | "error">("loading");
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const mutedRef = useRef(muted);
   const speakerOnRef = useRef(speakerOn);
 
@@ -120,18 +128,31 @@ export default function SmartAIPage() {
 
   useEffect(() => {
     let active = true;
+    void fetch("/api/health", { cache: "no-store" })
+      .then((response) => readApiPayload<{ services?: { gemini?: boolean } }>(response, "Health API"))
+      .then((payload) => {
+        if (active) setGeminiConfigured(Boolean(payload.services?.gemini));
+      })
+      .catch(() => {
+        if (active) setGeminiConfigured(null);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
     const restoreSession = async () => {
       const savedId = localStorage.getItem("smart-ai-session-id") ?? crypto.randomUUID();
       localStorage.setItem("smart-ai-session-id", savedId);
       if (active) setSessionId(savedId);
       try {
         const response = await fetch(`/api/session?sessionId=${encodeURIComponent(savedId)}`, { cache: "no-store" });
-        const payload = await response.json() as {
+        const payload = await readApiPayload<{
           configured?: boolean;
           logs?: SessionLog[];
           settings?: SessionPreferences | null;
           error?: string;
-        };
+        }>(response, "Session API");
         if (!response.ok) throw new Error(payload.error ?? "Saved session could not be loaded.");
         if (payload.configured) {
           if (payload.settings) applyPreferences(payload.settings);
@@ -171,7 +192,7 @@ export default function SmartAIPage() {
       body: JSON.stringify({ type: "settings", sessionId, settings }),
     }).then(async (response) => {
       if (!response.ok) {
-        const payload = await response.json() as { error?: string };
+        const payload = await readApiPayload<{ error?: string }>(response, "Session API");
         throw new Error(payload.error ?? "Session settings could not be saved.");
       }
     }).catch((error: unknown) => setNotice(error instanceof Error ? error.message : "Session settings could not be saved."));
@@ -206,7 +227,7 @@ export default function SmartAIPage() {
         body: JSON.stringify({ type: "log", sessionId, role, content: item.content, mode }),
       });
       if (!response.ok) {
-        const payload = await response.json() as { error?: string };
+        const payload = await readApiPayload<{ error?: string }>(response, "Session API");
         throw new Error(payload.error ?? "Session history could not be saved.");
       }
     } catch (error) {
@@ -418,7 +439,9 @@ export default function SmartAIPage() {
     setTranscript("Connecting to Gemini Live...");
     try {
       const tokenResponse = await fetch("/api/live-token", { method: "POST" });
-      const tokenPayload = await readApiPayload<{ token?: string; error?: string }>(tokenResponse);
+      const tokenPayload = await readApiPayload<{ token?: string; error?: string }>(tokenResponse, "Gemini Live API");
+      const serverHasGeminiKey = tokenResponse.status !== 503;
+      setGeminiConfigured(serverHasGeminiKey);
       if (!tokenResponse.ok || !tokenPayload.token) throw new Error(tokenPayload.error ?? "Gemini Live is not configured.");
 
       const mic = await navigator.mediaDevices?.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
@@ -434,7 +457,7 @@ export default function SmartAIPage() {
         try {
           socket.send(JSON.stringify({
             setup: {
-              model: "models/gemini-2.5-flash-native-audio-preview-12-2025",
+              model: GEMINI_MODEL,
               generationConfig: { responseModalities: ["AUDIO"] },
               outputAudioTranscription: {},
               systemInstruction: {
@@ -487,14 +510,19 @@ export default function SmartAIPage() {
         }
       };
       socket.onerror = () => {
-        setNotice("Gemini Live WebSocket connection failed. Check the API key, Live API access, model availability, and network, then try again.");
+        setNotice(serverHasGeminiKey
+          ? "Gemini Live connection failed. The server has GEMINI_API_KEY configured; check Live API access, model availability, and network."
+          : "Gemini Live is unavailable because GEMINI_API_KEY is not configured on the server. Add it to the production environment and redeploy.");
         setStatus("Live connection error");
       };
       socket.onclose = (event) => {
         if (socketRef.current === socket) stopLive();
         if (event.code !== 1000) {
           const phase = setupComplete ? "during the session" : "before the session started";
-          setNotice(`Gemini Live disconnected ${phase} (code ${event.code}${event.reason ? `: ${event.reason}` : ""}). Check the API key, Live API access, model availability, and network.`);
+          const diagnostic = serverHasGeminiKey
+            ? "The server has GEMINI_API_KEY configured; check Live API access, model availability, and network."
+            : "GEMINI_API_KEY is not configured on the server; add it to the production environment and redeploy.";
+          setNotice(`Gemini Live disconnected ${phase} (code ${event.code}${event.reason ? `: ${event.reason}` : ""}). ${diagnostic}`);
           setStatus("Live session failed");
         }
       };
@@ -559,7 +587,8 @@ export default function SmartAIPage() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ mode, image, context, prompt: promptText }),
       });
-      const payload = (await response.json()) as { text?: string; error?: string };
+      const payload = await readApiPayload<{ text?: string; error?: string }>(response, "Assistant API");
+      if (response.status === 503) setGeminiConfigured(false);
       if (!response.ok) throw new Error(payload.error ?? "Analysis could not be completed.");
       setAnalysis({
         title: modeLabels[mode],
@@ -612,7 +641,7 @@ export default function SmartAIPage() {
   async function loadMemory(query = "") {
     try {
       const response = await fetch(`/api/memory${query ? `?q=${encodeURIComponent(query)}` : ""}`);
-      const payload = (await response.json()) as { configured?: boolean; items?: MemoryItem[]; error?: string };
+      const payload = await readApiPayload<{ configured?: boolean; items?: MemoryItem[]; error?: string }>(response, "Memory API");
       setMemoryConfigured(Boolean(payload.configured));
       if (payload.error) throw new Error(payload.error);
       if (payload.configured) setMemories(payload.items ?? []);
@@ -656,7 +685,7 @@ export default function SmartAIPage() {
         body: JSON.stringify(item),
       });
       if (!response.ok) {
-        const payload = (await response.json()) as { error?: string };
+        const payload = await readApiPayload<{ error?: string }>(response, "Memory API");
         throw new Error(payload.error ?? "Memory could not be saved.");
       }
       await loadMemory(memoryQuery);
@@ -776,7 +805,9 @@ export default function SmartAIPage() {
           <section className="panel session-panel">
             <div className="panel-heading">
               <div><span className="eyebrow">Gemini Live</span><h2>Live session</h2></div>
-              <span className={`connection ${live ? "active" : ""}`}>{live ? "Connected" : "Offline"}</span>
+              <span className={`connection ${live || geminiConfigured === true ? "active" : ""}`}>
+                {live ? "Connected" : geminiConfigured === true ? "Gemini ready" : geminiConfigured === false ? "Key missing" : "Checking"}
+              </span>
             </div>
             <div className="transport">
               <button className="transport-main" onClick={startLive} aria-label={live ? "Stop live session" : "Start live session"}>
