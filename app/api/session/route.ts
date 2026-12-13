@@ -15,18 +15,19 @@ export const GET = withApiErrors("session", async (request: Request) => {
   const sessionId = getSessionId(request);
   if (!sessionId) return NextResponse.json({ error: "A valid session ID is required." }, { status: 400 });
   const supabase = getSupabase({ "x-smart-ai-session": sessionId });
-  if (!supabase) return NextResponse.json({ configured: false, logs: [], settings: null });
+  if (!supabase) return NextResponse.json({ status: "local", configured: false, logs: [], settings: null, message: "Cloud session storage is unavailable; using this device." });
 
   const [logsResult, settingsResult] = await Promise.all([
-    supabase.from("session_logs").select("role, content, mode, created_at")
+    supabase.from("smart_ai_session_logs").select("role, content, mode, created_at")
       .eq("session_id", sessionId).order("created_at", { ascending: false }).limit(100),
-    supabase.from("settings").select("preferences").eq("session_id", sessionId).maybeSingle(),
+    supabase.from("smart_ai_settings").select("preferences").eq("session_id", sessionId).maybeSingle(),
   ]);
   if (logsResult.error || settingsResult.error) {
     console.error("Smart AI session read failed", logsResult.error ?? settingsResult.error);
-    return NextResponse.json({ error: "Could not load the saved session. Check the Supabase schema and access policy." }, { status: 502 });
+    return NextResponse.json({ status: "local", configured: false, logs: [], settings: null, message: "Cloud session storage is unavailable; using this device." });
   }
   return NextResponse.json({
+    status: "ok",
     configured: true,
     logs: (logsResult.data ?? []).reverse(),
     settings: settingsResult.data?.preferences ?? null,
@@ -64,28 +65,28 @@ export const POST = withApiErrors("session", async (request: Request) => {
     return NextResponse.json({ error: "A valid session ID is required." }, { status: 400 });
   }
   const supabase = getSupabase({ "x-smart-ai-session": sessionId });
-  if (!supabase) return NextResponse.json({ error: "Supabase session storage is not configured." }, { status: 503 });
+  if (!supabase) return NextResponse.json({ status: "local", configured: false, error: "Cloud session storage is unavailable; save locally on this device." }, { status: 503 });
 
   if (body.type === "settings") {
     if (!body.settings || typeof body.settings !== "object" || Array.isArray(body.settings)) {
       return NextResponse.json({ error: "Session settings must be an object." }, { status: 400 });
     }
-    const { error } = await supabase.from("settings").upsert({
+    const { error } = await supabase.from("smart_ai_settings").upsert({
       session_id: sessionId,
       preferences: body.settings,
       updated_at: new Date().toISOString(),
     });
     if (error) {
       console.error("Smart AI settings save failed", error);
-      return NextResponse.json({ error: "Could not save session settings. Check the Supabase schema and access policy." }, { status: 502 });
+      return NextResponse.json({ status: "local", configured: false, error: "Cloud session storage is unavailable; save locally on this device." }, { status: 503 });
     }
-    return NextResponse.json({ saved: true });
+    return NextResponse.json({ status: "ok", saved: true });
   }
 
   if (body.type !== "log" || !["user", "assistant"].includes(body.role ?? "") || !body.content?.trim()) {
     return NextResponse.json({ error: "A log entry needs a user or assistant role and content." }, { status: 400 });
   }
-  const { error } = await supabase.from("session_logs").insert({
+  const { error } = await supabase.from("smart_ai_session_logs").insert({
     session_id: sessionId,
     role: body.role,
     content: body.content.trim().slice(0, 4000),
@@ -93,9 +94,9 @@ export const POST = withApiErrors("session", async (request: Request) => {
   });
   if (error) {
     console.error("Smart AI session log save failed", error);
-    return NextResponse.json({ error: "Could not save the session log. Check the Supabase schema and access policy." }, { status: 502 });
+    return NextResponse.json({ status: "local", configured: false, error: "Cloud session storage is unavailable; save locally on this device." }, { status: 503 });
   }
-  return NextResponse.json({ saved: true }, { status: 201 });
+  return NextResponse.json({ status: "ok", saved: true }, { status: 201 });
 });
 
 export const PUT = methodNotAllowed;

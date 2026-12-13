@@ -1,4 +1,4 @@
-const CACHE = "smart-ai-v3";
+const CACHE = "smart-ai-v4";
 const APP_SHELL = ["/", "/manifest.json", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {

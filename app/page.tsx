@@ -1,15 +1,16 @@
 "use client";
 
 import {
-  AudioLines, BadgeCheck, Camera, ChevronDown, CircleStop, Crown, History,
-  LockKeyhole, Mic, MicOff, MonitorUp, RotateCcw, Search, Send, Settings,
-  ShieldAlert, ShoppingBag, Sparkles, Square, UnlockKeyhole, Volume2, VolumeX,
+  Activity, AudioLines, Bluetooth, Camera, Cast, ChevronDown, CircleStop, History,
+  Mic, MicOff, MonitorUp, RotateCcw, Search, Send, Settings, Sparkles, Square,
+  Volume2, VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LIVE_MODEL } from "@/lib/gemini-models";
 
-type Mode = "truth" | "price" | "awareness" | "ask";
+type Mode = "truth" | "price" | "awareness" | "ask" | "build";
 type Source = "camera" | "screen";
+type CameraDevice = { deviceId: string; label: string };
 type MemoryItem = {
   id: string;
   title: string;
@@ -27,7 +28,6 @@ type SessionPreferences = {
   muted: boolean;
   speakerOn: boolean;
   context: string;
-  voicePhrase: string;
 };
 
 const modeLabels: Record<Mode, string> = {
@@ -35,18 +35,10 @@ const modeLabels: Record<Mode, string> = {
   price: "Live Price",
   awareness: "Situational",
   ask: "General",
+  build: "Project Builder",
 };
 
-const demoMemories: MemoryItem[] = [
-  {
-    id: "demo-1",
-    title: "Freshness check",
-    mode: "truth",
-    summary: "Demo memory: A freshness scan is saved here when an image is analyzed.",
-    tag: "produce",
-    created_at: new Date().toISOString(),
-  },
-];
+const emptyMemories: MemoryItem[] = [];
 
 async function readApiPayload<T>(response: Response, endpoint: string): Promise<T> {
   const text = await response.text();
@@ -75,21 +67,24 @@ export default function SmartAIPage() {
 
   const [source, setSource] = useState<Source>("camera");
   const [camera, setCamera] = useState<"environment" | "user">("environment");
-  const [mode, setMode] = useState<Mode>("ask");
+  const [cameraDeviceId, setCameraDeviceId] = useState("");
+  const [cameraDevices, setCameraDevices] = useState<CameraDevice[]>([]);
+  const [visualRequested, setVisualRequested] = useState(false);
+  const [mode, setMode] = useState<Mode>("build");
   const [live, setLive] = useState(false);
   const [liveConnecting, setLiveConnecting] = useState(false);
   const [muted, setMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [status, setStatus] = useState("Ready");
-  const [transcript, setTranscript] = useState("Ask about anything in the camera or shared screen.");
+  const [transcript, setTranscript] = useState("Ask a question, check a price, or start planning a project.");
   const [context, setContext] = useState("");
-  const [busy, setBusy] = useState(false);
   const [memories, setMemories] = useState<MemoryItem[]>([]);
   const [memoryQuery, setMemoryQuery] = useState("");
   const [memoryConfigured, setMemoryConfigured] = useState(false);
-  const [voiceLocked, setVoiceLocked] = useState(false);
-  const [voicePhrase, setVoicePhrase] = useState("unlock smart ai");
-  const [commandStatus, setCommandStatus] = useState("Unlocked");
+  const [streamActive, setStreamActive] = useState(false);
+  const [sensorsEnabled, setSensorsEnabled] = useState(false);
+  const [sensorReadout, setSensorReadout] = useState("Sensors off");
+  const [devicesOpen, setDevicesOpen] = useState(false);
   const [analysis, setAnalysis] = useState<{ title: string; text: string } | null>(null);
   const [installEvent, setInstallEvent] = useState<Event | null>(null);
   const [notice, setNotice] = useState("");
@@ -97,18 +92,17 @@ export default function SmartAIPage() {
   const [promptBusy, setPromptBusy] = useState(false);
   const [sessionId, setSessionId] = useState("");
   const [sessionReady, setSessionReady] = useState(false);
-  const [sessionStorageMode, setSessionStorageMode] = useState<"loading" | "cloud" | "local" | "error">("loading");
+  const [sessionStorageMode, setSessionStorageMode] = useState<"loading" | "cloud" | "local">("loading");
   const mutedRef = useRef(muted);
   const speakerOnRef = useRef(speakerOn);
 
   const applyPreferences = useCallback((preferences: SessionPreferences) => {
-    if (["truth", "price", "awareness", "ask"].includes(preferences.mode)) setMode(preferences.mode);
+    if (["truth", "price", "awareness", "ask", "build"].includes(preferences.mode)) setMode(preferences.mode);
     if (["camera", "screen"].includes(preferences.source)) setSource(preferences.source);
     if (preferences.camera === "environment" || preferences.camera === "user") setCamera(preferences.camera);
     if (typeof preferences.muted === "boolean") setMuted(preferences.muted);
     if (typeof preferences.speakerOn === "boolean") setSpeakerOn(preferences.speakerOn);
     if (typeof preferences.context === "string") setContext(preferences.context);
-    if (typeof preferences.voicePhrase === "string") setVoicePhrase(preferences.voicePhrase);
   }, []);
 
   useEffect(() => {
@@ -127,9 +121,27 @@ export default function SmartAIPage() {
   useEffect(() => {
     let active = true;
     const restoreSession = async () => {
-      const savedId = localStorage.getItem("smart-ai-session-id") ?? crypto.randomUUID();
-      localStorage.setItem("smart-ai-session-id", savedId);
+      let savedId: string;
+      try {
+        savedId = localStorage.getItem("smart-ai-session-id") ?? crypto.randomUUID();
+        localStorage.setItem("smart-ai-session-id", savedId);
+      } catch {
+        savedId = crypto.randomUUID();
+        setNotice("Browser storage is unavailable; this conversation will not be saved.");
+      }
       if (active) setSessionId(savedId);
+      const restoreLocal = () => {
+        try {
+          const localSettings = localStorage.getItem("smart-ai-session-settings");
+          if (localSettings) applyPreferences(JSON.parse(localSettings) as SessionPreferences);
+          const localLogs = localStorage.getItem("smart-ai-session-logs");
+          const logs = localLogs ? JSON.parse(localLogs) as SessionLog[] : [];
+          if (logs.length) setTranscript(logs.map((entry) => `${entry.role === "user" ? "You" : "Smart AI"}: ${entry.content}`).join("\n\n"));
+        } catch {
+          setNotice("Saved local session data could not be read. You can continue with a new conversation.");
+        }
+        if (active) setSessionStorageMode("local");
+      };
       try {
         const response = await fetch(`/api/session?sessionId=${encodeURIComponent(savedId)}`, { cache: "no-store" });
         const payload = await readApiPayload<{
@@ -138,26 +150,18 @@ export default function SmartAIPage() {
           settings?: SessionPreferences | null;
           error?: string;
         }>(response, "Session API");
-        if (!response.ok) throw new Error(payload.error ?? "Saved session could not be loaded.");
-        if (payload.configured) {
+        if (response.ok && payload.configured) {
           if (payload.settings) applyPreferences(payload.settings);
           const logs = payload.logs ?? [];
           if (logs.length) setTranscript(logs.map((entry) => `${entry.role === "user" ? "You" : "Smart AI"}: ${entry.content}`).join("\n\n"));
           setSessionStorageMode("cloud");
         } else {
-          const localSettings = localStorage.getItem("smart-ai-session-settings");
-          if (localSettings) applyPreferences(JSON.parse(localSettings) as SessionPreferences);
-          const localLogs = localStorage.getItem("smart-ai-session-logs");
-          const logs = localLogs ? JSON.parse(localLogs) as SessionLog[] : [];
-          if (logs.length) setTranscript(logs.map((entry) => `${entry.role === "user" ? "You" : "Smart AI"}: ${entry.content}`).join("\n\n"));
-          setSessionStorageMode("local");
+          restoreLocal();
         }
         if (active) setSessionReady(true);
-      } catch (error) {
-        if (active) {
-          setSessionStorageMode("error");
-          setNotice(error instanceof Error ? error.message : "Saved session could not be loaded.");
-        }
+      } catch {
+        restoreLocal();
+        if (active) setSessionReady(true);
       }
     };
     void restoreSession();
@@ -165,10 +169,14 @@ export default function SmartAIPage() {
   }, [applyPreferences]);
 
   useEffect(() => {
-    if (!sessionReady || !sessionId || sessionStorageMode === "error") return;
-    const settings: SessionPreferences = { mode, source, camera, muted, speakerOn, context, voicePhrase };
+    if (!sessionReady || !sessionId) return;
+    const settings: SessionPreferences = { mode, source, camera, muted, speakerOn, context };
     if (sessionStorageMode === "local") {
-      localStorage.setItem("smart-ai-session-settings", JSON.stringify(settings));
+      try {
+        localStorage.setItem("smart-ai-session-settings", JSON.stringify(settings));
+      } catch {
+        setNotice("Session preferences could not be saved on this device.");
+      }
       return;
     }
     void fetch("/api/session", {
@@ -180,8 +188,15 @@ export default function SmartAIPage() {
         const payload = await readApiPayload<{ error?: string }>(response, "Session API");
         throw new Error(payload.error ?? "Session settings could not be saved.");
       }
-    }).catch((error: unknown) => setNotice(error instanceof Error ? error.message : "Session settings could not be saved."));
-  }, [sessionId, sessionReady, sessionStorageMode, mode, source, camera, muted, speakerOn, context, voicePhrase]);
+    }).catch(() => {
+      setSessionStorageMode("local");
+      try {
+        localStorage.setItem("smart-ai-session-settings", JSON.stringify(settings));
+      } catch {
+        setNotice("Cloud session is unavailable and preferences could not be saved on this device.");
+      }
+    });
+  }, [sessionId, sessionReady, sessionStorageMode, mode, source, camera, muted, speakerOn, context]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -195,10 +210,14 @@ export default function SmartAIPage() {
   const saveSessionLog = useCallback(async (role: SessionLog["role"], content: string) => {
     if (!content.trim() || !sessionId) return;
     const item: SessionLog = { role, content: content.trim().slice(0, 4000), mode, created_at: new Date().toISOString() };
+    const saveLocal = () => {
+      const previous = JSON.parse(localStorage.getItem("smart-ai-session-logs") ?? "[]") as SessionLog[];
+      localStorage.setItem("smart-ai-session-logs", JSON.stringify([...previous, item].slice(-100)));
+      setSessionStorageMode("local");
+    };
     if (sessionStorageMode === "local") {
       try {
-        const previous = JSON.parse(localStorage.getItem("smart-ai-session-logs") ?? "[]") as SessionLog[];
-        localStorage.setItem("smart-ai-session-logs", JSON.stringify([...previous, item].slice(-100)));
+        saveLocal();
       } catch {
         setNotice("Local session history could not be saved.");
       }
@@ -215,58 +234,20 @@ export default function SmartAIPage() {
         const payload = await readApiPayload<{ error?: string }>(response, "Session API");
         throw new Error(payload.error ?? "Session history could not be saved.");
       }
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Session history could not be saved.");
+    } catch {
+      try {
+        saveLocal();
+      } catch {
+        setNotice("Cloud session is unavailable and conversation history could not be saved on this device.");
+      }
     }
   }, [mode, sessionId, sessionStorageMode]);
-
-  useEffect(() => {
-    if (voiceLocked && "webkitSpeechRecognition" in window) {
-      const SpeechRecognition = (window as unknown as {
-        webkitSpeechRecognition: new () => {
-          continuous: boolean;
-          interimResults: boolean;
-          lang: string;
-          start: () => void;
-          stop: () => void;
-          onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-          onerror: (event: { error?: string }) => void;
-        };
-      }).webkitSpeechRecognition;
-      const recognition = new SpeechRecognition();
-      recognition.continuous = true;
-      recognition.interimResults = false;
-      recognition.lang = "en-US";
-      recognition.onresult = (event) => {
-        const last = event.results[event.results.length - 1];
-        const phrase = last[0]?.transcript?.trim().toLowerCase();
-        if (phrase?.includes(voicePhrase.trim().toLowerCase())) {
-          setVoiceLocked(false);
-          setCommandStatus("Unlocked by voice");
-        }
-      };
-      recognition.onerror = (event) => {
-        setCommandStatus("Voice unlock unavailable");
-        setNotice(event.error === "not-allowed"
-          ? "Allow microphone access for voice unlock, or unlock manually."
-          : "Voice recognition stopped. You can still unlock manually.");
-      };
-      try {
-        recognition.start();
-      } catch {
-        setCommandStatus("Voice unlock unavailable");
-        setNotice("Voice recognition could not start. You can unlock manually.");
-      }
-      return () => recognition.stop();
-    } else if (voiceLocked) {
-      setCommandStatus("Voice unlock unsupported");
-      setNotice("This browser does not support voice unlock. Unlock manually to continue.");
-    }
-  }, [voiceLocked, voicePhrase]);
 
   const stopTracks = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setStreamActive(false);
   }, []);
 
   const attachStream = useCallback((stream: MediaStream) => {
@@ -277,6 +258,7 @@ export default function SmartAIPage() {
       videoRef.current.muted = true;
       void videoRef.current.play().catch(() => undefined);
     }
+    setStreamActive(true);
   }, [stopTracks]);
 
   const startCamera = useCallback(async () => {
@@ -287,24 +269,23 @@ export default function SmartAIPage() {
     setStatus("Requesting camera...");
     try {
       let stream: MediaStream;
+      const video: MediaTrackConstraints = {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        ...(cameraDeviceId ? { deviceId: { exact: cameraDeviceId } } : { facingMode: { ideal: camera } }),
+      };
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { exact: camera }, width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false,
-        });
+        stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
       } catch (error) {
         if (error instanceof DOMException && error.name === "NotAllowedError") throw error;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: camera }, width: { ideal: 1280 }, height: { ideal: 720 } },
-            audio: false,
-          });
-        } catch (fallbackError) {
-          if (fallbackError instanceof DOMException && fallbackError.name === "NotAllowedError") throw fallbackError;
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        }
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
       attachStream(stream);
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setCameraDevices(devices.filter((device) => device.kind === "videoinput").map((device, index) => ({
+        deviceId: device.deviceId,
+        label: device.label || `Camera ${index + 1}`,
+      })));
       setStatus("Camera ready");
       setNotice("");
     } catch (error) {
@@ -313,12 +294,60 @@ export default function SmartAIPage() {
         : "No available camera could be started.");
       setStatus("Camera unavailable");
     }
-  }, [attachStream, camera]);
+  }, [attachStream, camera, cameraDeviceId]);
 
   useEffect(() => {
-    if (source === "camera") void startCamera();
+    if (source === "camera" && visualRequested) void startCamera();
     if (source !== "camera") stopTracks();
-  }, [source, camera, startCamera, stopTracks]);
+  }, [source, camera, startCamera, stopTracks, visualRequested]);
+
+  useEffect(() => {
+    if (!sensorsEnabled) return;
+    const onOrientation = (event: DeviceOrientationEvent) => {
+      const heading = event.alpha === null ? "—" : `${Math.round(event.alpha)}°`;
+      const tilt = event.beta === null ? "—" : `${Math.round(event.beta)}°`;
+      setSensorReadout(`Heading ${heading} · tilt ${tilt}`);
+    };
+    const onMotion = (event: DeviceMotionEvent) => {
+      const acceleration = event.accelerationIncludingGravity;
+      if (acceleration) {
+        setSensorReadout(`Motion ${Math.round(acceleration.x ?? 0)}, ${Math.round(acceleration.y ?? 0)}, ${Math.round(acceleration.z ?? 0)}`);
+      }
+    };
+    window.addEventListener("deviceorientation", onOrientation);
+    window.addEventListener("devicemotion", onMotion);
+    return () => {
+      window.removeEventListener("deviceorientation", onOrientation);
+      window.removeEventListener("devicemotion", onMotion);
+    };
+  }, [sensorsEnabled]);
+
+  const toggleSensors = async () => {
+    if (sensorsEnabled) {
+      setSensorsEnabled(false);
+      setSensorReadout("Sensors off");
+      return;
+    }
+    try {
+      const motionPermission = (DeviceMotionEvent as typeof DeviceMotionEvent & {
+        requestPermission?: () => Promise<PermissionState>;
+      }).requestPermission;
+      const orientationPermission = (DeviceOrientationEvent as typeof DeviceOrientationEvent & {
+        requestPermission?: () => Promise<PermissionState>;
+      }).requestPermission;
+      if (motionPermission && await motionPermission.call(DeviceMotionEvent) !== "granted") {
+        throw new Error("Motion sensor permission was not granted.");
+      }
+      if (orientationPermission && await orientationPermission.call(DeviceOrientationEvent) !== "granted") {
+        throw new Error("Orientation sensor permission was not granted.");
+      }
+      setSensorsEnabled(true);
+      setSensorReadout("Waiting for sensor data…");
+      setNotice("");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Phone sensors are unavailable or permission was denied.");
+    }
+  };
 
   const startScreen = async () => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -350,7 +379,8 @@ export default function SmartAIPage() {
 
   const captureFrame = useCallback((): string | null => {
     const video = videoRef.current;
-    if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return null;
+    const hasActiveVideo = streamRef.current?.getVideoTracks().some((track) => track.readyState === "live");
+    if (!video || !hasActiveVideo || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return null;
     const canvas = document.createElement("canvas");
     const width = Math.min(video.videoWidth || 1280, 1280);
     const height = Math.min(video.videoHeight || 720, 720);
@@ -412,8 +442,6 @@ export default function SmartAIPage() {
     setStatus("Starting Smart AI...");
     setTranscript("Connecting to Gemini Live...");
     try {
-      if (!streamRef.current && source === "camera") await startCamera();
-      if (!streamRef.current) throw new Error("Start the camera or share your screen before speaking.");
       const tokenResponse = await fetch("/api/live-token", { method: "POST" });
       const tokenPayload = await readApiPayload<{ token?: string; error?: string }>(tokenResponse, "Gemini Live API");
       const serverHasGeminiKey = tokenResponse.status !== 503;
@@ -443,7 +471,7 @@ export default function SmartAIPage() {
               inputAudioTranscription: {},
               outputAudioTranscription: {},
               systemInstruction: {
-                parts: [{ text: "You are Smart AI. Give concise, accessible, privacy-preserving assistance. Do not identify people. Distinguish observations from uncertainty." }],
+                parts: [{ text: `You are Smart AI. Give concise, accessible, privacy-preserving assistance in ${modeLabels[mode]} mode. User context: ${context.trim() || "none"}. Do not identify people. Distinguish observations from uncertainty.` }],
               },
             },
           }));
@@ -492,6 +520,7 @@ export default function SmartAIPage() {
             void saveSessionLog("user", userText);
           }
           if (text) {
+            setAnalysis({ title: modeLabels[mode], text });
             setTranscript((current) => `${current ? `${current}\n\n` : ""}Smart AI: ${text}`);
             void saveSessionLog("assistant", text);
           }
@@ -568,16 +597,10 @@ export default function SmartAIPage() {
   };
 
   const analyze = async (promptText = "") => {
-    if (voiceLocked) {
-      setNotice("Sensitive actions are locked. Say or enter your voice command.");
-      return false;
-    }
-    setBusy(true);
     setNotice("");
     setStatus("Analyzing...");
     try {
       const image = captureFrame();
-      if (!image) throw new Error("The live preview is not ready yet. Wait for the camera or shared screen to appear, then try again.");
       const response = await fetch("/api/assist", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -598,17 +621,13 @@ export default function SmartAIPage() {
       setStatus("Analysis unavailable");
       return false;
     } finally {
-      setBusy(false);
+      setPromptBusy(false);
     }
   };
 
   const sendPrompt = async () => {
     const text = prompt.trim();
     if (!text) return;
-    if (voiceLocked) {
-      setNotice("Sensitive actions are locked. Say or enter your voice command.");
-      return;
-    }
     if (live) {
       const socket = socketRef.current;
       if (!socket || socket.readyState !== WebSocket.OPEN) {
@@ -642,10 +661,17 @@ export default function SmartAIPage() {
       if (payload.configured) setMemories(payload.items ?? []);
       else {
         const saved = localStorage.getItem("smart-ai-memory");
-        setMemories(saved ? JSON.parse(saved) as MemoryItem[] : demoMemories);
+        setMemories(saved ? JSON.parse(saved) as MemoryItem[] : emptyMemories);
       }
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Memory could not be loaded.");
+      setMemoryConfigured(false);
+      try {
+        const saved = localStorage.getItem("smart-ai-memory");
+        setMemories(saved ? JSON.parse(saved) as MemoryItem[] : emptyMemories);
+      } catch {
+        setMemories(emptyMemories);
+        setNotice(error instanceof Error ? error.message : "Memory could not be loaded.");
+      }
     }
   }
 
@@ -662,15 +688,23 @@ export default function SmartAIPage() {
       tag: context.trim().slice(0, 120) || null,
       price: mode === "price" ? context.trim().slice(0, 120) : null,
     };
-    if (!memoryConfigured) {
+    const saveLocally = () => {
       const next = [{
         id: crypto.randomUUID(),
         ...item,
         created_at: new Date().toISOString(),
-      }, ...memories.filter((entry) => entry.id !== "demo-1")];
+      }, ...memories];
       setMemories(next);
       localStorage.setItem("smart-ai-memory", JSON.stringify(next));
-      setNotice("Saved to this device. Add Supabase to enable cloud memory.");
+      setMemoryConfigured(false);
+    };
+    if (!memoryConfigured) {
+      try {
+        saveLocally();
+        setNotice("Saved to this device.");
+      } catch {
+        setNotice("This answer could not be saved in browser storage.");
+      }
       return;
     }
     try {
@@ -681,12 +715,19 @@ export default function SmartAIPage() {
       });
       if (!response.ok) {
         const payload = await readApiPayload<{ error?: string }>(response, "Memory API");
-        throw new Error(payload.error ?? "Memory could not be saved.");
+        saveLocally();
+        setNotice(`${payload.error ?? "Cloud memory unavailable."} Saved to this device.`);
+        return;
       }
       await loadMemory(memoryQuery);
       setNotice("Saved to Supabase memory.");
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Memory could not be saved.");
+    } catch {
+      try {
+        saveLocally();
+        setNotice("Cloud memory unavailable; saved to this device.");
+      } catch {
+        setNotice("Cloud memory is unavailable and this answer could not be saved locally.");
+      }
     }
   };
 
@@ -701,22 +742,12 @@ export default function SmartAIPage() {
     setInstallEvent(null);
   };
 
-  const toggleLock = () => {
-    if (!voiceLocked) {
-      setVoiceLocked(true);
-      setCommandStatus("Locked");
-    } else {
-      setVoiceLocked(false);
-      setCommandStatus("Unlocked manually");
-    }
-  };
-
   return (
     <main className="app-shell">
       <header className="topbar">
         <div className="brand"><span className="brand-mark"><Sparkles size={18} /></span><span>Smart AI</span></div>
         <div className="top-actions">
-          <span className={`live-pill ${live ? "active" : ""}`}><span className={live ? "record-dot" : "idle-dot"} />{live ? "LIVE" : status}</span>
+          <span className={`live-pill ${live ? "active" : ""}`}><span className={live ? "record-dot" : "idle-dot"} />{live ? "VOICE LIVE" : status}</span>
           <button className="icon-button" aria-label="Install Smart AI" onClick={installPwa}><Settings size={19} /></button>
         </div>
       </header>
@@ -724,30 +755,52 @@ export default function SmartAIPage() {
       <section className="workspace">
         <div className="source-tabs" role="tablist" aria-label="Visual source">
           <button className={source === "camera" ? "active" : ""} role="tab" aria-selected={source === "camera"} onClick={() => {
-            if (source !== "camera") setSource("camera");
-            else if (!streamRef.current) void startCamera();
-          }}><Camera size={17} />Camera</button>
+            setVisualRequested(true);
+            setSource("camera");
+          }}><Camera size={17} /><span>Camera</span></button>
           <button className={source === "screen" ? "active" : ""} role="tab" aria-selected={source === "screen"} onClick={() => {
             setSource("screen");
             void startScreen();
-          }}><MonitorUp size={17} />Screen</button>
+          }}><MonitorUp size={17} /><span>Screen share</span></button>
+          <button className={sensorsEnabled ? "active" : ""} aria-pressed={sensorsEnabled} onClick={() => void toggleSensors()}>
+            <Activity size={17} /><span>Sensors</span>
+          </button>
+          <button className={devicesOpen ? "active" : ""} aria-expanded={devicesOpen} onClick={() => setDevicesOpen((open) => !open)}>
+            <Bluetooth size={17} /><span>Bluetooth / Projector</span>
+          </button>
         </div>
 
-        <div className={`vision-card ${source === "screen" ? "screen-preview" : ""}`}>
+        {devicesOpen && (
+          <aside className="device-guide">
+            <div className="guide-icon"><Bluetooth size={18} /><Cast size={18} /></div>
+            <div><strong>Connect audio or a display</strong><p>Pair Bluetooth earbuds or speakers in your phone or computer Bluetooth settings. Connect a projector or cast display from your device’s Display, Cast, or Screen Mirroring settings.</p></div>
+            <button className="close-guide" onClick={() => setDevicesOpen(false)} aria-label="Close device guidance">×</button>
+          </aside>
+        )}
+
+        {sensorsEnabled && <div className="sensor-readout"><Activity size={15} />{sensorReadout}</div>}
+
+        <div className={`vision-card ${source === "screen" ? "screen-preview" : ""} ${streamActive ? "has-stream" : ""}`}>
           <video ref={videoRef} playsInline autoPlay muted />
-          {!streamRef.current && (
+          {!streamActive && (
             <div className="empty-vision">
               {source === "camera" ? <Camera size={34} /> : <MonitorUp size={34} />}
-              <strong>{source === "camera" ? "Camera preview" : "Share your screen"}</strong>
-              <span>{source === "camera" ? "Allow camera access to get started" : "Choose a window or screen to share"}</span>
+              <strong>{source === "camera" ? "Ready when you are" : "No screen selected"}</strong>
+              <span>{source === "camera" ? "Allow camera access for live visual context" : "Choose a window or screen to share"}</span>
             </div>
           )}
           <div className="scan-grid" aria-hidden />
-          <div className="vision-status"><span className={live ? "record-dot" : "idle-dot"} />{status}</div>
+          <div className="vision-status"><span className={streamActive ? "record-dot" : "idle-dot"} />{streamActive ? (source === "camera" ? "Camera connected" : "Screen connected") : "Visual context optional"}</div>
           {source === "camera" && (
-            <button className="flip-button" onClick={() => setCamera(camera === "environment" ? "user" : "environment")} aria-label="Switch camera">
-              <RotateCcw size={18} />
-            </button>
+            <div className="camera-actions">
+              {cameraDevices.length > 1 && <select aria-label="Choose camera" value={cameraDeviceId} onChange={(event) => setCameraDeviceId(event.target.value)}>
+                <option value="">Default camera</option>
+                {cameraDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
+              </select>}
+              <button className="flip-button" onClick={() => { setCameraDeviceId(""); setCamera(camera === "environment" ? "user" : "environment"); }} aria-label="Switch camera">
+                <RotateCcw size={18} />
+              </button>
+            </div>
           )}
         </div>
 
@@ -759,59 +812,40 @@ export default function SmartAIPage() {
           <div className="transcript" aria-live="polite">{transcript}</div>
         </section>
 
-        <div className="live-controls">
-          <button className={`transport-main ${live ? "is-live" : ""}`} onClick={startLive} disabled={liveConnecting} aria-label={live ? "Stop voice conversation" : "Start voice conversation"}>
-            {live ? <Square size={18} fill="currentColor" /> : <Mic size={18} />}
-            {live ? "End voice" : liveConnecting ? "Connecting…" : "Start speaking"}
-          </button>
-          {live && <button className="transport-control" onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>{muted ? <MicOff size={19} /> : <Mic size={19} />}</button>}
-          {live && <button className="transport-control" onClick={interrupt} disabled={!live} aria-label="Interrupt response"><CircleStop size={19} /></button>}
-        </div>
+        <nav className="mode-grid" aria-label="Assistant mode">
+          {(["ask", "price", "build"] as const).map((value) => (
+            <button key={value} className={mode === value ? "active" : ""} onClick={() => setMode(value)} aria-pressed={mode === value}>
+              {value === "ask" ? "Ask" : value === "price" ? "Price check" : "Project build"}
+            </button>
+          ))}
+        </nav>
 
-        <details className="advanced-options">
-          <summary>More options</summary>
+        {analysis && <section className="answer-actions">
+          <span>{analysis.title} answer</span>
+          <button onClick={saveMemory}><History size={15} />Save</button>
+        </section>}
+
+        <details className="more-options">
+          <summary>More options <ChevronDown size={15} /></summary>
           <label className="context-row">
             <span>Context</span>
-            <input value={context} onChange={(event) => setContext(event.target.value)} placeholder="Location, item, currency, or project details" aria-label="Additional context" />
+            <input value={context} onChange={(event) => setContext(event.target.value)} placeholder="Location, currency, or project details" aria-label="Additional context" />
           </label>
-          <div className="mode-grid" role="radiogroup" aria-label="Assistant focus">
-            <button className={mode === "ask" ? "active" : ""} onClick={() => setMode("ask")} role="radio" aria-checked={mode === "ask"}><Sparkles size={19} /><span>General</span></button>
-            <button className={mode === "price" ? "active" : ""} onClick={() => setMode("price")} role="radio" aria-checked={mode === "price"}><ShoppingBag size={19} /><span>Price</span></button>
-            <button className={mode === "truth" ? "active" : ""} onClick={() => setMode("truth")} role="radio" aria-checked={mode === "truth"}><BadgeCheck size={19} /><span>Quality</span></button>
-            <button className={mode === "awareness" ? "active" : ""} onClick={() => setMode("awareness")} role="radio" aria-checked={mode === "awareness"}><ShieldAlert size={19} /><span>Awareness</span></button>
-          </div>
-          <button className="analyze-button" onClick={() => void analyze()} disabled={busy}>
-            {busy ? <span className="spinner" /> : <Sparkles size={18} />}{busy ? "Analyzing…" : `Analyze in ${modeLabels[mode]} mode`}
-          </button>
-          {analysis && (
-            <section className="panel result-card">
-              <div className="panel-heading compact"><h2><BadgeCheck size={17} />{analysis.title} result</h2></div>
-              <p>{analysis.text}</p>
-              <button className="save-button" onClick={saveMemory}><History size={16} />Save result</button>
-            </section>
-          )}
-          <section className="panel memory-panel">
-            <div className="panel-heading compact"><h2><History size={17} />Memory</h2><span className={memoryConfigured ? "memory-state cloud" : "memory-state"}>{memoryConfigured ? "Cloud" : "Local"}</span></div>
-            <div className="search-row"><Search size={16} /><input value={memoryQuery} onChange={(event) => setMemoryQuery(event.target.value)} onKeyDown={(event) => event.key === "Enter" && loadMemory(memoryQuery)} placeholder="Search saved answers" aria-label="Search memory" /><button onClick={() => loadMemory(memoryQuery)} aria-label="Search"><Send size={15} /></button></div>
+          <div className="memory-panel">
+            <div className="memory-heading"><strong>Saved answers</strong><span>{memoryConfigured ? "Cloud" : "On this device"}</span></div>
+            <div className="search-row"><Search size={16} /><input value={memoryQuery} onChange={(event) => setMemoryQuery(event.target.value)} onKeyDown={(event) => event.key === "Enter" && void loadMemory(memoryQuery)} placeholder="Search saved answers" aria-label="Search memory" /><button onClick={() => void loadMemory(memoryQuery)} aria-label="Search"><Send size={15} /></button></div>
             <div className="memory-list">
-              {memories.length === 0 ? <p className="empty-memory">No saved memories yet.</p> : memories.slice(0, 6).map((item) => (
-                <button key={item.id} className="memory-item" onClick={() => setAnalysis({ title: modeLabels[item.mode as Mode] ?? "Memory", text: item.summary })}>
-                  <span className="memory-icon"><Crown size={14} /></span>
+              {memories.slice(0, 5).map((item) => (
+                <button key={item.id} className="memory-item" onClick={() => setAnalysis({ title: modeLabels[item.mode as Mode] ?? "Saved answer", text: item.summary })}>
                   <span><strong>{item.title}</strong><small>{new Date(item.created_at).toLocaleDateString()}</small></span><ChevronDown size={14} />
                 </button>
               ))}
+              {memories.length === 0 && <p className="empty-memory">No saved answers yet.</p>}
             </div>
-            <button className="save-button subtle" onClick={saveMemory}><History size={16} />Save current answer</button>
-          </section>
-          <section className="panel voice-panel">
-            <div className="panel-heading compact"><h2>{voiceLocked ? <LockKeyhole size={17} /> : <UnlockKeyhole size={17} />}Voice lock</h2><button className={`lock-toggle ${voiceLocked ? "locked" : ""}`} onClick={toggleLock}>{voiceLocked ? "Locked" : "Unlocked"}</button></div>
-            <label><span>Unlock phrase</span><input value={voicePhrase} onChange={(event) => setVoicePhrase(event.target.value)} disabled={voiceLocked} /></label>
-            <small>{commandStatus}. Sensitive actions require this unlock phrase.</small>
-          </section>
-          <div className="audio-options">
-            <button className="transport-control" onClick={() => setSpeakerOn((value) => !value)} aria-label={speakerOn ? "Mute audio" : "Enable audio"}>{speakerOn ? <Volume2 size={19} /> : <VolumeX size={19} />}</button>
-            <span>{speakerOn ? "Spoken answers on" : "Spoken answers off"}</span>
           </div>
+          <button className="audio-toggle" onClick={() => setSpeakerOn((value) => !value)} aria-pressed={speakerOn}>
+            {speakerOn ? <Volume2 size={17} /> : <VolumeX size={17} />}{speakerOn ? "Spoken answers on" : "Spoken answers off"}
+          </button>
         </details>
       </section>
 
@@ -822,9 +856,14 @@ export default function SmartAIPage() {
         <button type="button" className={`composer-mic ${live ? "active" : ""}`} onClick={startLive} disabled={liveConnecting} aria-label={live ? "Stop voice conversation" : "Start voice conversation"}>
           {live ? <Square size={18} fill="currentColor" /> : liveConnecting ? <span className="spinner" /> : <Mic size={19} />}
         </button>
-        <input id="smart-ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask about what you see…" autoComplete="off" aria-label="Ask about the current view" />
+        <input id="smart-ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask anything — visuals optional" autoComplete="off" aria-label="Ask Smart AI" />
         <button type="submit" disabled={!prompt.trim() || promptBusy} aria-label="Send prompt">{promptBusy ? <span className="spinner" /> : <Send size={18} />}</button>
       </form>
+
+      {live && <div className="live-tools">
+        <button onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>{muted ? <MicOff size={16} /> : <Mic size={16} />}{muted ? "Unmute" : "Mute"}</button>
+        <button onClick={interrupt} aria-label="Interrupt response"><CircleStop size={16} />Interrupt</button>
+      </div>}
 
       {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss">×</button></div>}
     </main>

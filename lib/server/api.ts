@@ -12,7 +12,7 @@ export function withApiErrors<Args extends unknown[]>(
     } catch (error) {
       console.error(`Smart AI ${route} API request failed`, error);
       return NextResponse.json(
-        { error: error instanceof Error && error.name === "TimeoutError"
+        { status: "error", error: error instanceof Error && error.name === "TimeoutError"
           ? "The upstream service timed out. Please try again."
           : error instanceof Error ? error.message : "An unexpected server error occurred." },
         { status: error instanceof Error && error.name === "TimeoutError" ? 502 : 500 },
@@ -22,5 +22,5 @@ export function withApiErrors<Args extends unknown[]>(
 }
 
 export function methodNotAllowed() {
-  return NextResponse.json({ error: "Method not allowed." }, { status: 405 });
+  return NextResponse.json({ status: "error", error: "Method not allowed." }, { status: 405 });
 }

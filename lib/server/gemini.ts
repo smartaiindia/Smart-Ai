@@ -7,7 +7,7 @@ export function requireGeminiKey(): { key: string | null; response: NextResponse
     return {
       key: null,
       response: NextResponse.json(
-        { error: "AI is not configured yet. Add GEMINI_API_KEY in your deployment environment." },
+        { status: "error", error: "AI is not configured yet. Add GEMINI_API_KEY in your deployment environment." },
         { status: 503 },
       ),
     };

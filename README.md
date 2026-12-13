@@ -1,6 +1,6 @@
 # Smart AI
 
-Smart AI is a production-ready Next.js progressive web app for real-time camera, screen, and external stream assistance. It supports Gemini Live sessions, server-side Gemini visual analysis, voice command locking, local fallback memory, and optional Supabase cloud memory.
+Smart AI is a mobile-first Next.js progressive web app for camera and screen-assisted questions, price checks, and project planning. It supports Gemini Live voice sessions, optional visual context, local fallback storage, and optional Supabase persistence.
 
 ## Local setup
 
@@ -12,15 +12,15 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set `GEMINI_API_KEY` in `.env.local` for Gemini features. Text analysis uses Gemini 2.5 Flash, and voice conversations use the native-audio Live model. Keep the key server-side. Supabase memory is optional:
+Set `GEMINI_API_KEY` in `.env.local` for Gemini features. Gemini model IDs are centralized in `lib/gemini-models.ts`; keep the API key server-side. Supabase persistence is optional:
 
 1. Create a Supabase project.
 2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The key accepts either the legacy anon JWT or a new `sb_publishable_...` key.
-3. Run `supabase/schema.sql` in the Supabase SQL editor.
+3. Run `supabase/schema.sql` in the Supabase SQL editor to create `smart_ai_memories`, `smart_ai_session_logs`, and `smart_ai_settings`.
 
-The app runs without credentials with local demo memory and clear configuration notices. The app shell and media controls require HTTPS in production; `localhost` is also supported.
+The app shell and text chat remain usable without camera or screen sharing. If Gemini or Supabase is unavailable, the UI shows a clear status and falls back to local storage where possible. Camera and screen capture require HTTPS in production; `localhost` is also supported.
 
-Session settings and conversation history are stored per browser session in Supabase when both public Supabase variables are configured. Without them, the app uses local storage. Session rows are scoped by a random browser session ID in the included RLS policies; this is isolation, not user authentication. The starter `memories` policy permits anonymous demo use, so replace it (and session policies) with authenticated, user-scoped policies before storing private or personal information.
+Session settings and conversation history are stored per browser session in Supabase when both public Supabase variables are configured and the tables/policies exist. Otherwise, the app uses local storage. Session rows are scoped by a random browser session ID in the included RLS policies; this is isolation, not user authentication. The starter memory policy permits anonymous demo use, so replace it and the session policies with authenticated, user-scoped policies before storing private or personal information.
 
 ## Vercel
 
@@ -39,6 +39,6 @@ Never prefix `GEMINI_API_KEY` with `NEXT_PUBLIC_`. No additional build settings 
 
 ## Security and behavior
 
-Gemini API credentials stay server-side. `/api/live-token` returns a short-lived Live API authentication token; it does not expose `GEMINI_API_KEY` to the browser. Camera and microphone access are requested only after a user starts or changes the relevant control. Screen capture relies on browser support and HTTPS.
+Gemini API credentials stay server-side. `/api/live-token` returns a short-lived Live API authentication token; it does not expose `GEMINI_API_KEY` to the browser. Camera and microphone permissions are requested when their controls are used. Visual frames are attached only when a camera or shared screen is active; text and voice interactions do not require a visual source.
 
 The Supabase starter schema uses an anonymous demo policy. Replace it with user-based RLS before storing sensitive or private memory. The app does not answer phone, SIM, or WhatsApp calls.

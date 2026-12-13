@@ -6,21 +6,21 @@ export const runtime = "nodejs";
 
 export const GET = withApiErrors("memory", async (request: Request) => {
   const supabase = getSupabase();
-  if (!supabase) return NextResponse.json({ configured: false, items: [] });
+  if (!supabase) return NextResponse.json({ status: "local", configured: false, items: [], message: "Cloud memory is unavailable; using this device." });
   const query = new URL(request.url).searchParams.get("q")?.trim().replace(/[^\p{L}\p{N}\s-]/gu, "").slice(0, 100) ?? "";
-  let requestQuery = supabase.from("memories").select("*").order("created_at", { ascending: false }).limit(50);
+  let requestQuery = supabase.from("smart_ai_memories").select("*").order("created_at", { ascending: false }).limit(50);
   if (query) requestQuery = requestQuery.or(`title.ilike.%${query}%,summary.ilike.%${query}%,tag.ilike.%${query}%`);
   const { data, error } = await requestQuery;
   if (error) {
     console.error("Smart AI memory read failed", error);
-    return NextResponse.json({ error: "Could not read memory. Check the Supabase schema and access policy." }, { status: 502 });
+    return NextResponse.json({ status: "local", configured: false, items: [], message: "Cloud memory is unavailable; using this device." });
   }
-  return NextResponse.json({ configured: true, items: data });
+  return NextResponse.json({ status: "ok", configured: true, items: data });
 });
 
 export const POST = withApiErrors("memory", async (request: Request) => {
   const supabase = getSupabase();
-  if (!supabase) return NextResponse.json({ error: "Supabase memory is not configured." }, { status: 503 });
+  if (!supabase) return NextResponse.json({ status: "local", configured: false, error: "Cloud memory is unavailable; save locally on this device." }, { status: 503 });
   let body: { title?: string; mode?: string; summary?: string; tag?: string; price?: string };
   try {
     const payload: unknown = await request.json();
@@ -39,7 +39,7 @@ export const POST = withApiErrors("memory", async (request: Request) => {
   const title = body.title?.trim().slice(0, 160);
   const summary = body.summary?.trim().slice(0, 4000);
   if (!title || !summary) return NextResponse.json({ error: "A title and summary are required." }, { status: 400 });
-  const { data, error } = await supabase.from("memories").insert({
+  const { data, error } = await supabase.from("smart_ai_memories").insert({
     title,
     mode: body.mode ?? "ask",
     summary,
@@ -48,9 +48,9 @@ export const POST = withApiErrors("memory", async (request: Request) => {
   }).select().single();
   if (error) {
     console.error("Smart AI memory save failed", error);
-    return NextResponse.json({ error: "Could not save memory. Check the Supabase schema and access policy." }, { status: 502 });
+    return NextResponse.json({ status: "local", configured: false, error: "Cloud memory is unavailable; save locally on this device." }, { status: 503 });
   }
-  return NextResponse.json({ item: data }, { status: 201 });
+  return NextResponse.json({ status: "ok", configured: true, item: data }, { status: 201 });
 });
 
 export const PUT = methodNotAllowed;

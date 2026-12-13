@@ -31,19 +31,22 @@ export const POST = withApiErrors("live token", async () => {
       payload = JSON.parse(responseText) as typeof payload;
     } catch {
       return NextResponse.json({
+        status: "error",
         error: `Gemini Live returned a non-JSON response (upstream HTTP ${result.status}). Check the Google API endpoint and Live model availability.`,
       }, { status: 502 });
     }
     if (!result.ok || !payload.name) {
       return NextResponse.json({
+        status: "error",
         error: payload.error?.message ?? `Unable to start a Gemini Live session (HTTP ${result.status}).`,
         ...(payload.error?.status ? { code: payload.error.status } : {}),
       }, { status: 502 });
     }
-    return NextResponse.json({ token: payload.name }, { headers: { "cache-control": "no-store" } });
+    return NextResponse.json({ status: "ok", token: payload.name }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     console.error("Smart AI live token request failed", error);
     return NextResponse.json({
+      status: "error",
       error: error instanceof Error && error.name === "TimeoutError"
         ? "Gemini Live token request timed out. Please try again."
         : error instanceof Error ? `Unable to reach Gemini Live: ${error.message}` : "Unable to reach Gemini Live right now.",

@@ -3,8 +3,8 @@ import "./globals.css";
 import { PwaRegister } from "@/components/pwa-register";
 
 export const metadata: Metadata = {
-  title: "Smart AI — Live Vision & Audio Assistant",
-  description: "A private, real-time vision and audio assistant powered by Smart AI.",
+  title: "Smart AI — Your visual project assistant",
+  description: "A mobile-first AI assistant for visual questions, price checks, and project building.",
   applicationName: "Smart AI",
   manifest: "/manifest.json",
   appleWebApp: { capable: true, title: "Smart AI", statusBarStyle: "black-translucent" },
@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#07120f",
+  themeColor: "#050b18",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
