@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { MODEL, requireGeminiKey } from "@/lib/server/gemini";
+import { LIVE_MODEL, requireGeminiKey } from "@/lib/server/gemini";
+import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
 
 export const runtime = "nodejs";
 
-export async function POST() {
+export const POST = withApiErrors("live token", async () => {
   const { key, response } = requireGeminiKey();
   if (!key) return response ?? NextResponse.json({ error: "AI is not configured." }, { status: 503 });
   try {
@@ -15,16 +16,24 @@ export async function POST() {
         expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
         newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
         liveConnectConstraints: {
-          model: MODEL,
+          model: LIVE_MODEL,
           config: { responseModalities: ["AUDIO"], outputAudioTranscription: {} },
         },
       }),
       cache: "no-store",
     });
-    const payload = (await result.json()) as { name?: string; error?: { message?: string; status?: string } };
+    const responseText = await result.text();
+    let payload: { name?: string; error?: { message?: string; status?: string } };
+    try {
+      payload = JSON.parse(responseText) as typeof payload;
+    } catch {
+      return NextResponse.json({
+        error: `Gemini Live returned a non-JSON response (HTTP ${result.status}). Check GEMINI_API_KEY, API access, and the Live model configuration.`,
+      }, { status: 502 });
+    }
     if (!result.ok || !payload.name) {
       return NextResponse.json({
-        error: payload.error?.message ?? "Unable to start a live session.",
+        error: payload.error?.message ?? `Unable to start a Gemini Live session (HTTP ${result.status}).`,
         ...(payload.error?.status ? { code: payload.error.status } : {}),
       }, { status: 502 });
     }
@@ -35,4 +44,11 @@ export async function POST() {
       error: error instanceof Error ? `Unable to reach Gemini Live: ${error.message}` : "Unable to reach Gemini Live right now.",
     }, { status: 502 });
   }
-}
+});
+
+export const GET = methodNotAllowed;
+export const HEAD = methodNotAllowed;
+export const PUT = methodNotAllowed;
+export const PATCH = methodNotAllowed;
+export const DELETE = methodNotAllowed;
+export const OPTIONS = methodNotAllowed;

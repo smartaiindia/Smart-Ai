@@ -28,7 +28,6 @@ type SessionPreferences = {
   speakerOn: boolean;
   context: string;
   voicePhrase: string;
-  voiceLocked?: boolean;
 };
 
 const modeLabels: Record<Mode, string> = {
@@ -48,6 +47,15 @@ const demoMemories: MemoryItem[] = [
     created_at: new Date().toISOString(),
   },
 ];
+
+async function readApiPayload<T>(response: Response): Promise<T> {
+  const text = await response.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`The server returned an invalid response (HTTP ${response.status}). Please try again.`);
+  }
+}
 
 export default function SmartAIPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -95,7 +103,6 @@ export default function SmartAIPage() {
     if (typeof preferences.speakerOn === "boolean") setSpeakerOn(preferences.speakerOn);
     if (typeof preferences.context === "string") setContext(preferences.context);
     if (typeof preferences.voicePhrase === "string") setVoicePhrase(preferences.voicePhrase);
-    if (typeof preferences.voiceLocked === "boolean") setVoiceLocked(preferences.voiceLocked);
   }, []);
 
   useEffect(() => {
@@ -153,7 +160,7 @@ export default function SmartAIPage() {
 
   useEffect(() => {
     if (!sessionReady || !sessionId || sessionStorageMode === "error") return;
-    const settings: SessionPreferences = { mode, source, camera, muted, speakerOn, context, voicePhrase, voiceLocked };
+    const settings: SessionPreferences = { mode, source, camera, muted, speakerOn, context, voicePhrase };
     if (sessionStorageMode === "local") {
       localStorage.setItem("smart-ai-session-settings", JSON.stringify(settings));
       return;
@@ -168,7 +175,7 @@ export default function SmartAIPage() {
         throw new Error(payload.error ?? "Session settings could not be saved.");
       }
     }).catch((error: unknown) => setNotice(error instanceof Error ? error.message : "Session settings could not be saved."));
-  }, [sessionId, sessionReady, sessionStorageMode, mode, source, camera, muted, speakerOn, context, voicePhrase, voiceLocked]);
+  }, [sessionId, sessionReady, sessionStorageMode, mode, source, camera, muted, speakerOn, context, voicePhrase]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -411,7 +418,7 @@ export default function SmartAIPage() {
     setTranscript("Connecting to Gemini Live...");
     try {
       const tokenResponse = await fetch("/api/live-token", { method: "POST" });
-      const tokenPayload = (await tokenResponse.json()) as { token?: string; error?: string };
+      const tokenPayload = await readApiPayload<{ token?: string; error?: string }>(tokenResponse);
       if (!tokenResponse.ok || !tokenPayload.token) throw new Error(tokenPayload.error ?? "Gemini Live is not configured.");
 
       const mic = await navigator.mediaDevices?.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
@@ -421,18 +428,25 @@ export default function SmartAIPage() {
       const socket = new WebSocket(
         `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?access_token=${encodeURIComponent(tokenPayload.token)}`,
       );
+      let setupComplete = false;
       socketRef.current = socket;
       socket.onopen = () => {
-        socket.send(JSON.stringify({
-          setup: {
-            model: "models/gemini-3.8-flash",
-            generationConfig: { responseModalities: ["AUDIO"] },
-            outputAudioTranscription: {},
-            systemInstruction: {
-              parts: [{ text: "You are Smart AI. Give concise, accessible, privacy-preserving assistance. Do not identify people. Distinguish observations from uncertainty." }],
+        try {
+          socket.send(JSON.stringify({
+            setup: {
+              model: "models/gemini-2.5-flash-native-audio-preview-12-2025",
+              generationConfig: { responseModalities: ["AUDIO"] },
+              outputAudioTranscription: {},
+              systemInstruction: {
+                parts: [{ text: "You are Smart AI. Give concise, accessible, privacy-preserving assistance. Do not identify people. Distinguish observations from uncertainty." }],
+              },
             },
-          },
-        }));
+          }));
+        } catch (error) {
+          setNotice(error instanceof Error ? `Gemini Live setup failed: ${error.message}` : "Gemini Live setup failed.");
+          setStatus("Live session failed");
+          socket.close();
+        }
       };
       socket.onmessage = (event) => {
         try {
@@ -453,6 +467,7 @@ export default function SmartAIPage() {
             return;
           }
           if (message.setupComplete) {
+            setupComplete = true;
             setLive(true);
             setStatus("Live session active");
           }
@@ -472,11 +487,16 @@ export default function SmartAIPage() {
         }
       };
       socket.onerror = () => {
-        setNotice("Gemini Live connection failed. Check your network and API key, then try again.");
+        setNotice("Gemini Live WebSocket connection failed. Check the API key, Live API access, model availability, and network, then try again.");
         setStatus("Live connection error");
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (socketRef.current === socket) stopLive();
+        if (event.code !== 1000) {
+          const phase = setupComplete ? "during the session" : "before the session started";
+          setNotice(`Gemini Live disconnected ${phase} (code ${event.code}${event.reason ? `: ${event.reason}` : ""}). Check the API key, Live API access, model availability, and network.`);
+          setStatus("Live session failed");
+        }
       };
 
       const audioContext = new AudioContext({ sampleRate: 16000 });

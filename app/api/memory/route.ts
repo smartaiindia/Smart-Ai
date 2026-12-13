@@ -1,15 +1,10 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { getSupabase } from "@/lib/server/supabase";
+import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
 
 export const runtime = "nodejs";
 
-function getSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  return url && key ? createClient(url, key, { auth: { persistSession: false } }) : null;
-}
-
-export async function GET(request: Request) {
+export const GET = withApiErrors("memory", async (request: Request) => {
   const supabase = getSupabase();
   if (!supabase) return NextResponse.json({ configured: false, items: [] });
   const query = new URL(request.url).searchParams.get("q")?.trim().slice(0, 100) ?? "";
@@ -21,9 +16,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Could not read memory. Check the Supabase schema and access policy." }, { status: 502 });
   }
   return NextResponse.json({ configured: true, items: data });
-}
+});
 
-export async function POST(request: Request) {
+export const POST = withApiErrors("memory", async (request: Request) => {
   const supabase = getSupabase();
   if (!supabase) return NextResponse.json({ error: "Supabase memory is not configured." }, { status: 503 });
   let body: { title?: string; mode?: string; summary?: string; tag?: string; price?: string };
@@ -47,4 +42,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not save memory. Check the Supabase schema and access policy." }, { status: 502 });
   }
   return NextResponse.json({ item: data }, { status: 201 });
-}
+});
+
+export const PUT = methodNotAllowed;
+export const HEAD = methodNotAllowed;
+export const PATCH = methodNotAllowed;
+export const DELETE = methodNotAllowed;
+export const OPTIONS = methodNotAllowed;

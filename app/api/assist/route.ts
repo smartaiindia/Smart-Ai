@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { generateText, requireGeminiKey } from "@/lib/server/gemini";
+import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -11,7 +12,7 @@ const prompts: Record<string, string> = {
   ask: "Answer the user's question about the current scene. Be concise, factual, and explicit about uncertainty.",
 };
 
-export async function POST(request: Request) {
+export const POST = withApiErrors("assist", async (request: Request) => {
   const { key, response } = requireGeminiKey();
   if (!key) return response ?? NextResponse.json({ error: "AI is not configured." }, { status: 503 });
 
@@ -42,4 +43,11 @@ export async function POST(request: Request) {
       { status: 502 },
     );
   }
-}
+});
+
+export const GET = methodNotAllowed;
+export const HEAD = methodNotAllowed;
+export const PUT = methodNotAllowed;
+export const PATCH = methodNotAllowed;
+export const DELETE = methodNotAllowed;
+export const OPTIONS = methodNotAllowed;

@@ -1,28 +1,20 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { getSupabase } from "@/lib/server/supabase";
+import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
 
 export const runtime = "nodejs";
 
 const SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function getSupabase(sessionId: string) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  return url && key ? createClient(url, key, {
-    auth: { persistSession: false },
-    global: { headers: { "x-smart-ai-session": sessionId } },
-  }) : null;
-}
 
 function getSessionId(request: Request) {
   const sessionId = new URL(request.url).searchParams.get("sessionId")?.trim();
   return sessionId && SESSION_ID_PATTERN.test(sessionId) ? sessionId : null;
 }
 
-export async function GET(request: Request) {
+export const GET = withApiErrors("session", async (request: Request) => {
   const sessionId = getSessionId(request);
   if (!sessionId) return NextResponse.json({ error: "A valid session ID is required." }, { status: 400 });
-  const supabase = getSupabase(sessionId);
+  const supabase = getSupabase({ "x-smart-ai-session": sessionId });
   if (!supabase) return NextResponse.json({ configured: false, logs: [], settings: null });
 
   const [logsResult, settingsResult] = await Promise.all([
@@ -39,9 +31,9 @@ export async function GET(request: Request) {
     logs: (logsResult.data ?? []).reverse(),
     settings: settingsResult.data?.preferences ?? null,
   }, { headers: { "cache-control": "no-store" } });
-}
+});
 
-export async function POST(request: Request) {
+export const POST = withApiErrors("session", async (request: Request) => {
   let body: {
     sessionId?: string;
     type?: "log" | "settings";
@@ -60,7 +52,7 @@ export async function POST(request: Request) {
   if (!sessionId || !SESSION_ID_PATTERN.test(sessionId)) {
     return NextResponse.json({ error: "A valid session ID is required." }, { status: 400 });
   }
-  const supabase = getSupabase(sessionId);
+  const supabase = getSupabase({ "x-smart-ai-session": sessionId });
   if (!supabase) return NextResponse.json({ error: "Supabase session storage is not configured." }, { status: 503 });
 
   if (body.type === "settings") {
@@ -93,4 +85,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not save the session log. Check the Supabase schema and access policy." }, { status: 502 });
   }
   return NextResponse.json({ saved: true }, { status: 201 });
-}
+});
+
+export const PUT = methodNotAllowed;
+export const HEAD = methodNotAllowed;
+export const PATCH = methodNotAllowed;
+export const DELETE = methodNotAllowed;
+export const OPTIONS = methodNotAllowed;
