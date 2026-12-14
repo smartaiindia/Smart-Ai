@@ -10,7 +10,14 @@ export const GET = withApiErrors("memory", async (request: Request) => {
   const query = new URL(request.url).searchParams.get("q")?.trim().replace(/[^\p{L}\p{N}\s-]/gu, "").slice(0, 100) ?? "";
   let requestQuery = supabase.from("smart_ai_memories").select("*").order("created_at", { ascending: false }).limit(50);
   if (query) requestQuery = requestQuery.or(`title.ilike.%${query}%,summary.ilike.%${query}%,tag.ilike.%${query}%`);
-  const { data, error } = await requestQuery;
+  let data;
+  let error;
+  try {
+    ({ data, error } = await requestQuery);
+  } catch (requestError) {
+    console.error("Smart AI memory read failed", requestError);
+    return NextResponse.json({ status: "local", configured: false, items: [], message: "Cloud memory is unavailable; using this device." });
+  }
   if (error) {
     console.error("Smart AI memory read failed", error);
     return NextResponse.json({ status: "local", configured: false, items: [], message: "Cloud memory is unavailable; using this device." });
@@ -39,13 +46,20 @@ export const POST = withApiErrors("memory", async (request: Request) => {
   const title = body.title?.trim().slice(0, 160);
   const summary = body.summary?.trim().slice(0, 4000);
   if (!title || !summary) return NextResponse.json({ error: "A title and summary are required." }, { status: 400 });
-  const { data, error } = await supabase.from("smart_ai_memories").insert({
-    title,
-    mode: body.mode ?? "ask",
-    summary,
-    tag: body.tag?.trim().slice(0, 120) || null,
-    price: body.price?.trim().slice(0, 120) || null,
-  }).select().single();
+  let data;
+  let error;
+  try {
+    ({ data, error } = await supabase.from("smart_ai_memories").insert({
+      title,
+      mode: body.mode ?? "ask",
+      summary,
+      tag: body.tag?.trim().slice(0, 120) || null,
+      price: body.price?.trim().slice(0, 120) || null,
+    }).select().single());
+  } catch (requestError) {
+    console.error("Smart AI memory save failed", requestError);
+    return NextResponse.json({ status: "local", configured: false, error: "Cloud memory is unavailable; save locally on this device." }, { status: 503 });
+  }
   if (error) {
     console.error("Smart AI memory save failed", error);
     return NextResponse.json({ status: "local", configured: false, error: "Cloud memory is unavailable; save locally on this device." }, { status: 503 });

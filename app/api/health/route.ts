@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
+import { getSupabase } from "@/lib/server/supabase";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ export const GET = withApiErrors("health", async () => {
     status: "ok",
     services: {
       gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      memory: Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()),
+      memory: Boolean(getSupabase()),
     },
   });
 });

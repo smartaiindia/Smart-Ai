@@ -1,6 +1,6 @@
 # Smart AI
 
-Smart AI is a mobile-first Next.js progressive web app for camera and screen-assisted questions, price checks, and project planning. It supports Gemini Live voice sessions, optional visual context, local fallback storage, and optional Supabase persistence.
+Smart AI is a lightweight Next.js PWA for text and voice chat, camera or screen context, and saved answers. It uses Gemini for AI responses, browser speech APIs when supported, and Supabase for optional cloud memory with local storage fallback.
 
 ## Local setup
 
@@ -12,13 +12,13 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set `GEMINI_API_KEY` in `.env.local` for Gemini features. Gemini model IDs are centralized in `lib/gemini-models.ts`; keep the API key server-side. Supabase persistence is optional:
+Set `GEMINI_API_KEY` in `.env.local` for Gemini responses and Live voice. Text entry and browser voice typing remain available without it. Gemini model IDs are centralized in `lib/gemini-models.ts`; the API key is only read on the server. Supabase persistence is optional:
 
 1. Create a Supabase project.
-2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The key accepts either the legacy anon JWT or a new `sb_publishable_...` key.
+2. Set `NEXT_PUBLIC_SUPABASE_URL` and either `NEXT_PUBLIC_SUPABASE_ANON_KEY` or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
 3. Run `supabase/schema.sql` in the Supabase SQL editor to create `smart_ai_memories`, `smart_ai_session_logs`, and `smart_ai_settings`.
 
-The app shell and text chat remain usable without camera or screen sharing. If Gemini or Supabase is unavailable, the UI shows a clear status and falls back to local storage where possible. Camera and screen capture require HTTPS in production; `localhost` is also supported.
+Camera, screen sharing, motion sensors, and browser speech are optional capabilities; unsupported features show a fallback message. Camera and screen capture require HTTPS in production; `localhost` is also supported. The manifest and install icons enable Add to Home Screen/Install app in supported browsers.
 
 Session settings and conversation history are stored per browser session in Supabase when both public Supabase variables are configured and the tables/policies exist. Otherwise, the app uses local storage. Session rows are scoped by a random browser session ID in the included RLS policies; this is isolation, not user authentication. The starter memory policy permits anonymous demo use, so replace it and the session policies with authenticated, user-scoped policies before storing private or personal information.
 
@@ -28,7 +28,8 @@ Import `smartaiindia/Smart-Ai` in Vercel and configure:
 
 - `GEMINI_API_KEY` from Google AI Studio (server-only)
 - `NEXT_PUBLIC_SUPABASE_URL` (optional)
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` (optional)
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` (optional; use this or the publishable key below)
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (optional alternative to the anon key)
 
 Never prefix `GEMINI_API_KEY` with `NEXT_PUBLIC_`. No additional build settings are required for a standard Next.js deployment.
 

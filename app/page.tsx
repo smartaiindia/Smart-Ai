@@ -1,16 +1,25 @@
 "use client";
 
 import {
-  Activity, AudioLines, Bluetooth, Camera, Cast, ChevronDown, CircleStop, History,
-  Mic, MicOff, MonitorUp, RotateCcw, Search, Send, Settings, Sparkles, Square,
-  Volume2, VolumeX,
+  Activity, AudioLines, Camera, Check, ChevronDown, CircleStop, Download, History,
+  Mic, MicOff, MonitorUp, RotateCcw, Search, Send, Sparkles, Square, Volume2, VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LIVE_MODEL } from "@/lib/gemini-models";
 
-type Mode = "truth" | "price" | "awareness" | "ask" | "build";
+type Mode = "price" | "ask" | "build";
 type Source = "camera" | "screen";
 type CameraDevice = { deviceId: string; label: string };
+type SpeechRecognitionLike = {
+  lang: string;
+  interimResults: boolean;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
 type MemoryItem = {
   id: string;
   title: string;
@@ -31,9 +40,7 @@ type SessionPreferences = {
 };
 
 const modeLabels: Record<Mode, string> = {
-  truth: "Truth Scanner",
   price: "Live Price",
-  awareness: "Situational",
   ask: "General",
   build: "Project Builder",
 };
@@ -70,9 +77,10 @@ export default function SmartAIPage() {
   const [cameraDeviceId, setCameraDeviceId] = useState("");
   const [cameraDevices, setCameraDevices] = useState<CameraDevice[]>([]);
   const [visualRequested, setVisualRequested] = useState(false);
-  const [mode, setMode] = useState<Mode>("build");
+  const [mode, setMode] = useState<Mode>("ask");
   const [live, setLive] = useState(false);
   const [liveConnecting, setLiveConnecting] = useState(false);
+  const [dictating, setDictating] = useState(false);
   const [muted, setMuted] = useState(false);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [status, setStatus] = useState("Ready");
@@ -84,8 +92,8 @@ export default function SmartAIPage() {
   const [streamActive, setStreamActive] = useState(false);
   const [sensorsEnabled, setSensorsEnabled] = useState(false);
   const [sensorReadout, setSensorReadout] = useState("Sensors off");
-  const [devicesOpen, setDevicesOpen] = useState(false);
   const [analysis, setAnalysis] = useState<{ title: string; text: string } | null>(null);
+  const [capturedFrame, setCapturedFrame] = useState<string | null>(null);
   const [installEvent, setInstallEvent] = useState<Event | null>(null);
   const [notice, setNotice] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -95,9 +103,10 @@ export default function SmartAIPage() {
   const [sessionStorageMode, setSessionStorageMode] = useState<"loading" | "cloud" | "local">("loading");
   const mutedRef = useRef(muted);
   const speakerOnRef = useRef(speakerOn);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   const applyPreferences = useCallback((preferences: SessionPreferences) => {
-    if (["truth", "price", "awareness", "ask", "build"].includes(preferences.mode)) setMode(preferences.mode);
+    if (["price", "ask", "build"].includes(preferences.mode)) setMode(preferences.mode);
     if (["camera", "screen"].includes(preferences.source)) setSource(preferences.source);
     if (preferences.camera === "environment" || preferences.camera === "user") setCamera(preferences.camera);
     if (typeof preferences.muted === "boolean") setMuted(preferences.muted);
@@ -253,6 +262,7 @@ export default function SmartAIPage() {
   const attachStream = useCallback((stream: MediaStream) => {
     stopTracks();
     streamRef.current = stream;
+    setCapturedFrame(null);
     if (videoRef.current) {
       videoRef.current.srcObject = stream;
       videoRef.current.muted = true;
@@ -349,6 +359,45 @@ export default function SmartAIPage() {
     }
   };
 
+  const toggleDictation = () => {
+    if (dictating) {
+      recognitionRef.current?.stop();
+      return;
+    }
+    const speechWindow = window as Window & {
+      SpeechRecognition?: SpeechRecognitionConstructor;
+      webkitSpeechRecognition?: SpeechRecognitionConstructor;
+    };
+    const Recognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    if (!Recognition) {
+      setNotice("Voice typing is not supported in this browser. You can still type or paste a message.");
+      return;
+    }
+    const recognition = new Recognition();
+    recognition.lang = navigator.language;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const spokenText = event.results[0]?.[0]?.transcript?.trim();
+      if (spokenText) setPrompt(spokenText);
+    };
+    recognition.onerror = () => {
+      setNotice("Voice typing could not start. Check microphone permission or type your message instead.");
+    };
+    recognition.onend = () => {
+      setDictating(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setDictating(true);
+      setNotice("");
+    } catch {
+      recognitionRef.current = null;
+      setNotice("Voice typing could not start. Check microphone permission or type your message instead.");
+    }
+  };
+
   const startScreen = async () => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
       setNotice("Screen sharing is not supported on this browser or device. Use a browser on HTTPS.");
@@ -392,6 +441,16 @@ export default function SmartAIPage() {
     return canvas.toDataURL("image/jpeg", 0.72);
   }, []);
 
+  const takeSnapshot = () => {
+    const frame = captureFrame();
+    if (!frame) {
+      setNotice("Start a camera or screen preview before capturing a frame.");
+      return;
+    }
+    setCapturedFrame(frame);
+    setNotice("Frame captured. Your next message will include it.");
+  };
+
   const playPcm16 = useCallback(async (base64: string) => {
     if (!speakerOnRef.current) return;
     const context = audioContextRef.current ?? new AudioContext();
@@ -430,6 +489,24 @@ export default function SmartAIPage() {
     audioContextRef.current = null;
     setLive(false);
     setStatus("Session stopped");
+  }, []);
+
+  useEffect(() => () => {
+    if (recognitionRef.current) {
+      recognitionRef.current.onresult = null;
+      recognitionRef.current.onerror = null;
+      recognitionRef.current.onend = null;
+      recognitionRef.current.stop();
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    socketRef.current?.close();
+    processorRef.current?.disconnect();
+    micTrackRef.current?.stop();
+    if (frameTimerRef.current !== null) window.clearInterval(frameTimerRef.current);
+    if (liveTimeoutRef.current !== null) window.clearTimeout(liveTimeoutRef.current);
+    if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+      void audioContextRef.current.close();
+    }
   }, []);
 
   const startLive = async () => {
@@ -600,7 +677,7 @@ export default function SmartAIPage() {
     setNotice("");
     setStatus("Analyzing...");
     try {
-      const image = captureFrame();
+      const image = capturedFrame ?? captureFrame();
       const response = await fetch("/api/assist", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -612,6 +689,11 @@ export default function SmartAIPage() {
         title: modeLabels[mode],
         text: payload.text ?? "",
       });
+      setCapturedFrame(null);
+      if (speakerOnRef.current && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(payload.text ?? ""));
+      }
       setTranscript((current) => `${current ? `${current}\n\n` : ""}Smart AI: ${payload.text ?? ""}`);
       void saveSessionLog("assistant", payload.text ?? "");
       setStatus("Analysis complete");
@@ -661,13 +743,21 @@ export default function SmartAIPage() {
       if (payload.configured) setMemories(payload.items ?? []);
       else {
         const saved = localStorage.getItem("smart-ai-memory");
-        setMemories(saved ? JSON.parse(saved) as MemoryItem[] : emptyMemories);
+        const items = saved ? JSON.parse(saved) as MemoryItem[] : emptyMemories;
+        const normalizedQuery = query.trim().toLocaleLowerCase();
+        setMemories(normalizedQuery
+          ? items.filter((item) => `${item.title} ${item.summary} ${item.tag ?? ""}`.toLocaleLowerCase().includes(normalizedQuery))
+          : items);
       }
     } catch (error) {
       setMemoryConfigured(false);
       try {
         const saved = localStorage.getItem("smart-ai-memory");
-        setMemories(saved ? JSON.parse(saved) as MemoryItem[] : emptyMemories);
+        const items = saved ? JSON.parse(saved) as MemoryItem[] : emptyMemories;
+        const normalizedQuery = query.trim().toLocaleLowerCase();
+        setMemories(normalizedQuery
+          ? items.filter((item) => `${item.title} ${item.summary} ${item.tag ?? ""}`.toLocaleLowerCase().includes(normalizedQuery))
+          : items);
       } catch {
         setMemories(emptyMemories);
         setNotice(error instanceof Error ? error.message : "Memory could not be loaded.");
@@ -689,11 +779,12 @@ export default function SmartAIPage() {
       price: mode === "price" ? context.trim().slice(0, 120) : null,
     };
     const saveLocally = () => {
+      const previous = JSON.parse(localStorage.getItem("smart-ai-memory") ?? "[]") as MemoryItem[];
       const next = [{
         id: crypto.randomUUID(),
         ...item,
         created_at: new Date().toISOString(),
-      }, ...memories];
+      }, ...previous].slice(0, 100);
       setMemories(next);
       localStorage.setItem("smart-ai-memory", JSON.stringify(next));
       setMemoryConfigured(false);
@@ -737,9 +828,13 @@ export default function SmartAIPage() {
       return;
     }
     const prompt = installEvent as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
-    await prompt.prompt();
-    await prompt.userChoice;
-    setInstallEvent(null);
+    try {
+      await prompt.prompt();
+      await prompt.userChoice;
+      setInstallEvent(null);
+    } catch {
+      setNotice("The app could not be installed from this browser. Use its menu to add Smart AI to your home screen.");
+    }
   };
 
   return (
@@ -748,7 +843,7 @@ export default function SmartAIPage() {
         <div className="brand"><span className="brand-mark"><Sparkles size={18} /></span><span>Smart AI</span></div>
         <div className="top-actions">
           <span className={`live-pill ${live ? "active" : ""}`}><span className={live ? "record-dot" : "idle-dot"} />{live ? "VOICE LIVE" : status}</span>
-          <button className="icon-button" aria-label="Install Smart AI" onClick={installPwa}><Settings size={19} /></button>
+          <button className="icon-button" aria-label="Install Smart AI" title="Install app" onClick={installPwa}><Download size={18} /></button>
         </div>
       </header>
 
@@ -765,18 +860,7 @@ export default function SmartAIPage() {
           <button className={sensorsEnabled ? "active" : ""} aria-pressed={sensorsEnabled} onClick={() => void toggleSensors()}>
             <Activity size={17} /><span>Sensors</span>
           </button>
-          <button className={devicesOpen ? "active" : ""} aria-expanded={devicesOpen} onClick={() => setDevicesOpen((open) => !open)}>
-            <Bluetooth size={17} /><span>Bluetooth / Projector</span>
-          </button>
         </div>
-
-        {devicesOpen && (
-          <aside className="device-guide">
-            <div className="guide-icon"><Bluetooth size={18} /><Cast size={18} /></div>
-            <div><strong>Connect audio or a display</strong><p>Pair Bluetooth earbuds or speakers in your phone or computer Bluetooth settings. Connect a projector or cast display from your device’s Display, Cast, or Screen Mirroring settings.</p></div>
-            <button className="close-guide" onClick={() => setDevicesOpen(false)} aria-label="Close device guidance">×</button>
-          </aside>
-        )}
 
         {sensorsEnabled && <div className="sensor-readout"><Activity size={15} />{sensorReadout}</div>}
 
@@ -797,11 +881,30 @@ export default function SmartAIPage() {
                 <option value="">Default camera</option>
                 {cameraDevices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
               </select>}
+              {streamActive && <button className="flip-button" onClick={takeSnapshot} aria-label="Capture frame" title="Capture frame"><Camera size={17} /></button>}
               <button className="flip-button" onClick={() => { setCameraDeviceId(""); setCamera(camera === "environment" ? "user" : "environment"); }} aria-label="Switch camera">
                 <RotateCcw size={18} />
               </button>
+              {streamActive && <button className="flip-button" onClick={() => { stopTracks(); setVisualRequested(false); setStatus("Camera stopped"); }} aria-label="Stop camera" title="Stop camera"><Square size={16} /></button>}
             </div>
           )}
+          {source === "screen" && streamActive && (
+            <div className="camera-actions">
+              <button className="flip-button" onClick={takeSnapshot} aria-label="Capture frame" title="Capture frame"><Camera size={17} /></button>
+              <button className="flip-button" onClick={() => { stopTracks(); setStatus("Screen sharing stopped"); }} aria-label="Stop screen share" title="Stop screen share"><Square size={16} /></button>
+            </div>
+          )}
+        </div>
+
+        <div className="live-tools">
+          <button className={live ? "active" : ""} onClick={startLive} disabled={liveConnecting}>
+            {live ? <Square size={15} /> : liveConnecting ? <span className="spinner" /> : <AudioLines size={15} />}
+            {live ? "Stop live conversation" : liveConnecting ? "Connecting…" : "Start live conversation"}
+          </button>
+          {live && <>
+            <button onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>{muted ? <MicOff size={16} /> : <Mic size={16} />}{muted ? "Unmute" : "Mute"}</button>
+            <button onClick={interrupt} aria-label="Interrupt response"><CircleStop size={16} />Interrupt</button>
+          </>}
         </div>
 
         <section className="conversation panel">
@@ -853,17 +956,12 @@ export default function SmartAIPage() {
         event.preventDefault();
         void sendPrompt();
       }}>
-        <button type="button" className={`composer-mic ${live ? "active" : ""}`} onClick={startLive} disabled={liveConnecting} aria-label={live ? "Stop voice conversation" : "Start voice conversation"}>
-          {live ? <Square size={18} fill="currentColor" /> : liveConnecting ? <span className="spinner" /> : <Mic size={19} />}
+        <button type="button" className={`composer-mic ${dictating ? "active" : ""}`} onClick={toggleDictation} aria-label={dictating ? "Stop voice typing" : "Start voice typing"} title="Voice typing">
+          {dictating ? <Check size={18} /> : <Mic size={19} />}
         </button>
         <input id="smart-ai-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask anything — visuals optional" autoComplete="off" aria-label="Ask Smart AI" />
         <button type="submit" disabled={!prompt.trim() || promptBusy} aria-label="Send prompt">{promptBusy ? <span className="spinner" /> : <Send size={18} />}</button>
       </form>
-
-      {live && <div className="live-tools">
-        <button onClick={() => setMuted((value) => !value)} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>{muted ? <MicOff size={16} /> : <Mic size={16} />}{muted ? "Unmute" : "Mute"}</button>
-        <button onClick={interrupt} aria-label="Interrupt response"><CircleStop size={16} />Interrupt</button>
-      </div>}
 
       {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice("")} aria-label="Dismiss">×</button></div>}
     </main>

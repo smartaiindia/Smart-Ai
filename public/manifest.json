@@ -2,13 +2,12 @@
   "id": "/",
   "name": "Smart AI",
   "short_name": "Smart AI",
-  "description": "Visual questions, price checks, and project building",
+  "description": "A simple AI assistant for text, voice, camera, and screen questions",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#050b18",
-  "theme_color": "#050b18",
+  "background_color": "#f5f7fa",
+  "theme_color": "#f5f7fa",
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }

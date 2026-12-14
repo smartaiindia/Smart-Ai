@@ -6,10 +6,8 @@ export const runtime = "nodejs";
 export const maxDuration = 30;
 
 const prompts: Record<string, string> = {
-  truth: "Assess visible food, produce, or packaging quality. Describe only observable freshness and authenticity clues, possible adulteration or tampering concerns, uncertainty, and practical checks. Never claim certainty from an image. Give a brief, useful result.",
   price: "Estimate a reasonable price range only if the item is identifiable and the user supplied enough location/currency context. State assumptions and uncertainty, then give comparison and negotiation tips and common scam warnings. Do not invent live market prices.",
   build: "Help the user plan, design, or build their project. Ask focused follow-up questions only when needed, and give concrete, ordered next steps. Use any attached visual as context without assuming details that are not visible.",
-  awareness: "Summarize the visible surroundings, readable signs/documents, and relevant safety or privacy concerns. Do not identify people. Clearly distinguish direct observations from uncertain interpretation.",
   ask: "Answer the user's question about the current scene. Be concise, factual, and explicit about uncertainty.",
 };
 
