@@ -12,11 +12,11 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Set `GEMINI_API_KEY` in `.env.local` for Gemini features. Gemini model IDs are centralized in `lib/gemini-models.ts`; keep the API key server-side. Supabase persistence is optional:
+Set `GEMINI_API_KEY` in `.env.local` for Gemini features (`GOOGLE_API_KEY` and `GOOGLE_GENERATIVE_AI_API_KEY` are supported aliases). Gemini model IDs are centralized in `lib/gemini-models.ts`; keep the API key server-side. Supabase persistence is optional:
 
 1. Create a Supabase project.
-2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The key accepts either the legacy anon JWT or a new `sb_publishable_...` key.
-3. Run `supabase/schema.sql` in the Supabase SQL editor to create `smart_ai_memories`, `smart_ai_session_logs`, and `smart_ai_settings`.
+2. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. The key accepts either the legacy anon JWT or a new `sb_publishable_...` key. Server-side `SUPABASE_URL` and `SUPABASE_ANON_KEY` aliases are also accepted.
+3. Run `supabase/schema.sql` in the Supabase SQL editor to create session tables and the `profiles`, `project_briefs`, and `memory_logs` used by cloud memory.
 
 The app shell and text chat remain usable without camera or screen sharing. If Gemini or Supabase is unavailable, the UI shows a clear status and falls back to local storage where possible. Camera and screen capture require HTTPS in production; `localhost` is also supported.
 
@@ -41,4 +41,4 @@ Never prefix `GEMINI_API_KEY` with `NEXT_PUBLIC_`. No additional build settings 
 
 Gemini API credentials stay server-side. `/api/live-token` returns a short-lived Live API authentication token; it does not expose `GEMINI_API_KEY` to the browser. Camera and microphone permissions are requested when their controls are used. Visual frames are attached only when a camera or shared screen is active; text and voice interactions do not require a visual source.
 
-The Supabase starter schema uses an anonymous demo policy. Replace it with user-based RLS before storing sensitive or private memory. The app does not answer phone, SIM, or WhatsApp calls.
+The Supabase starter schema uses anonymous browser-profile IDs for demo isolation, not authentication. Replace it with user-based RLS before storing sensitive or private memory. The app does not answer phone, SIM, or WhatsApp calls.

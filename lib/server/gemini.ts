@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { GEMINI_MODEL } from "@/lib/gemini-models";
 
 export function requireGeminiKey(): { key: string | null; response: NextResponse | null } {
-  const key = process.env.GEMINI_API_KEY?.trim();
+  const key = process.env.GEMINI_API_KEY?.trim()
+    || process.env.GOOGLE_API_KEY?.trim()
+    || process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim();
   if (!key) {
     return {
       key: null,
