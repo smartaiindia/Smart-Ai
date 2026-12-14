@@ -18,7 +18,7 @@ export const POST = withApiErrors("assist", async (request: Request) => {
   const { key, response } = requireGeminiKey();
   if (!key) return response ?? NextResponse.json({ error: "AI is not configured." }, { status: 503 });
 
-  let body: { mode?: string; image?: string; context?: string; prompt?: string };
+  let body: { mode?: string; image?: string; context?: string; prompt?: string; conversation?: string };
   try {
     const payload: unknown = await request.json();
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
@@ -33,18 +33,24 @@ export const POST = withApiErrors("assist", async (request: Request) => {
   if (body.image !== undefined && body.image !== null && typeof body.image !== "string") {
     return NextResponse.json({ error: "Image must be a base64 data URL." }, { status: 400 });
   }
-  if ((body.context !== undefined && typeof body.context !== "string") || (body.prompt !== undefined && typeof body.prompt !== "string")) {
-    return NextResponse.json({ error: "Context and prompt must be text." }, { status: 400 });
+  if ((body.context !== undefined && typeof body.context !== "string")
+    || (body.prompt !== undefined && typeof body.prompt !== "string")
+    || (body.conversation !== undefined && typeof body.conversation !== "string")) {
+    return NextResponse.json({ error: "Context, conversation, and prompt must be text." }, { status: 400 });
   }
   if (body.image && (body.image.length > 8_000_000 || !body.image.startsWith("data:image/"))) {
     return NextResponse.json({ error: "Image must be a supported image under 6 MB." }, { status: 413 });
   }
   const context = (body.context ?? "").trim().slice(0, 1500);
   const prompt = (body.prompt ?? "").trim().slice(0, 1500);
+  const conversation = (body.conversation ?? "").trim().slice(-5000);
   try {
+    const visualGuidance = body.image
+      ? "\n\nदिए गए चित्र का ध्यान से निरीक्षण करो। वस्तु/पुर्जे की पहचान और दिखने वाले संकेत, उपयोग, दिख रहे हिस्से/कनेक्शन, संभावित खराबी और जाँच बिंदु, तथा अगला सुरक्षित व्यावहारिक कदम स्पष्ट उपशीर्षकों में बताओ। केवल तस्वीर से अपुष्ट मॉडल या खराबी तय न करो; जो स्पष्ट न हो उसे साफ़ तौर पर अनिश्चित बताओ।"
+      : "";
     const text = await generateText(
       key,
-      `${ASSISTANT_LANGUAGE_AND_IDENTITY}\n\n${prompts[mode]}\n\nIf no image is supplied, do not claim to see a scene; answer text-only requests using the user's context and request.\n\nUser context: ${context || "No additional context."}${prompt ? `\n\nUser request: ${prompt}` : ""}`,
+        `${ASSISTANT_LANGUAGE_AND_IDENTITY}\n\n${prompts[mode]}${visualGuidance}\n\nयदि चित्र नहीं दिया गया है, तो दृश्य देखने का दावा न करो; केवल उपयोगकर्ता के प्रश्न और संदर्भ का उत्तर दो। हाल की बातचीत को संदर्भ के रूप में लो; उससे संबंधित पुरानी जानकारी का उपयोग करो, लेकिन अनुमान से कोई तथ्य न जोड़ो।\n\nउपयोगकर्ता का संदर्भ: ${context || "कोई अतिरिक्त संदर्भ नहीं।"}${conversation ? `\n\nहाल की बातचीत:\n${conversation}` : ""}${prompt ? `\n\nउपयोगकर्ता का प्रश्न: ${prompt}` : ""}`,
       body.image,
     );
     return NextResponse.json({ status: "ok", text });

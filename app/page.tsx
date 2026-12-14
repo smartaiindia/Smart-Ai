@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  Activity, AudioLines, Bluetooth, Camera, Cast, ChevronDown, History, MapPin, Mic, MicOff,
-  MonitorUp, RotateCcw, Search, Send, Sparkles, Square, Sun, Volume2, VolumeX,
+  Activity, AudioLines, Bluetooth, Camera, Cast, ChevronDown, History, ImagePlus, MapPin, Mic, MicOff,
+  MonitorUp, RotateCcw, Search, Send, Sparkles, Square, Sun, Volume2, VolumeX, X,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAudioAndBluetooth } from "@/hooks/useAudioAndBluetooth";
 import { useDeviceSensors } from "@/hooks/useDeviceSensors";
 import { useMultiCameraStream, type VisualSource } from "@/hooks/useMultiCameraStream";
@@ -37,6 +37,9 @@ export default function SmartAIPage() {
   const [context, setContext] = useState("");
   const [prompt, setPrompt] = useState("");
   const [analysis, setAnalysis] = useState<{ title: string; text: string } | null>(null);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const speechFinishRef = useRef<(() => void) | null>(null);
   const [notice, setNotice] = useState("");
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [cyberTheme, setCyberTheme] = useState(false);
@@ -48,6 +51,7 @@ export default function SmartAIPage() {
   const sensors = useDeviceSensors();
   const audio = useAudioAndBluetooth();
   const memory = useSavedMemory();
+  const captureCameraFrame = camera.captureFrame;
 
   const saveLocalLog = useCallback((item: SessionLog) => {
     try {
@@ -78,25 +82,52 @@ export default function SmartAIPage() {
     }
   }, [mode, saveLocalLog, sessionId, sessionStorageMode]);
 
-  const onSpeak = useCallback((text: string) => {
-    if (!audio.speakerOn || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
+  const stopSpeaking = useCallback(() => {
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    speechFinishRef.current?.();
+  }, []);
+  const onSpeak = useCallback((text: string, force = false): Promise<void> => new Promise((resolve) => {
+    if ((!audio.speakerOn && !force) || !("speechSynthesis" in window)) {
+      resolve();
+      return;
+    }
+    stopSpeaking();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "hi-IN";
-    const hindiVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith("hi"));
+    const hindiVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith("hi-in"))
+      ?? window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith("hi"));
     if (hindiVoice) utterance.voice = hindiVoice;
-    window.speechSynthesis.speak(utterance);
-  }, [audio.speakerOn]);
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timer);
+      if (speechFinishRef.current === finish) speechFinishRef.current = null;
+      resolve();
+    };
+    const timer = window.setTimeout(finish, 120_000);
+    speechFinishRef.current = finish;
+    utterance.onend = finish;
+    utterance.onerror = finish;
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      finish();
+    }
+  }), [audio.speakerOn, stopSpeaking]);
+  const captureFrame = useCallback(() => selectedImage ?? captureCameraFrame(), [captureCameraFrame, selectedImage]);
 
   const live = useSmartAiLive({
     mode,
     context,
     speakerOn: audio.speakerOn,
-    captureFrame: camera.captureFrame,
+    captureFrame,
+    captureLiveFrame: captureCameraFrame,
     onDraft: setPrompt,
     onAnalysis: (title, text) => setAnalysis({ title, text }),
     onLog,
     onSpeak,
+    onStopSpeaking: stopSpeaking,
     onNotice: setNotice,
   });
   const { setFacing } = camera;
@@ -221,6 +252,29 @@ export default function SmartAIPage() {
     if (sent) setPrompt("");
   };
 
+  const chooseImage = (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setNotice("कृपया कोई तस्वीर या स्क्रीनशॉट चुनें।");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setNotice("तस्वीर 5 MB से छोटी चुनें।");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setSelectedImage(reader.result);
+        setNotice("तस्वीर तैयार है। अब अपना प्रश्न लिखें या बोलें।");
+      } else {
+        setNotice("तस्वीर पढ़ी नहीं जा सकी। दूसरी तस्वीर चुनें।");
+      }
+    };
+    reader.onerror = () => setNotice("तस्वीर पढ़ी नहीं जा सकी। दूसरी तस्वीर चुनें।");
+    reader.readAsDataURL(file);
+  };
+
   const saveAnalysis = () => {
     if (!analysis?.text.trim()) {
       memory.setNotice("Analyze a scene or ask a question before saving.");
@@ -281,7 +335,12 @@ export default function SmartAIPage() {
           <button className={source === "screen" ? "active" : ""} role="tab" aria-selected={source === "screen"} onClick={() => { setSource("screen"); void camera.startScreen(); }}><MonitorUp size={17} /><span>Screen share</span></button>
           <button className={sensors.enabled ? "active" : ""} aria-pressed={sensors.enabled} onClick={() => void sensors.toggle()}><Activity size={17} /><span>Sensors</span></button>
           <button className={devicesOpen ? "active" : ""} aria-expanded={devicesOpen} onClick={() => setDevicesOpen((open) => !open)}><Bluetooth size={17} /><span>Bluetooth / Projector</span></button>
+          <button className={selectedImage ? "active" : ""} onClick={() => imageInputRef.current?.click()} aria-label="तस्वीर या स्क्रीनशॉट चुनें"><ImagePlus size={17} /><span>तस्वीर चुनें</span></button>
         </div>
+        <input ref={imageInputRef} className="visually-hidden" type="file" accept="image/*" onChange={(event) => {
+          chooseImage(event.target.files?.[0]);
+          event.target.value = "";
+        }} />
 
         {devicesOpen && (
           <aside className="device-guide">
@@ -304,12 +363,16 @@ export default function SmartAIPage() {
 
         <div className={`vision-card ${source === "screen" ? "screen-preview" : ""} ${camera.streamActive ? "has-stream" : ""}`}>
           <video ref={camera.videoRef} playsInline autoPlay muted />
+          {selectedImage && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="selected-image-preview" src={selectedImage} alt="चुनी हुई तस्वीर" />
+          )}
           {camera.externalKind === "image" && (
             // Native images support MJPEG/IP camera endpoints that Next Image cannot optimize.
             // eslint-disable-next-line @next/next/no-img-element
             <img ref={camera.externalImageRef} className="external-preview" alt="External camera stream" />
           )}
-          {!camera.streamActive && (
+          {!camera.streamActive && !selectedImage && (
             <div className="empty-vision">
               {source === "camera" ? <Camera size={34} /> : <MonitorUp size={34} />}
               <strong>{source === "camera" ? "Camera ready when you are" : "Choose a screen to share"}</strong>
@@ -317,7 +380,8 @@ export default function SmartAIPage() {
             </div>
           )}
           <div className="scan-grid" aria-hidden />
-          <div className="vision-status"><span className={camera.streamActive ? "record-dot" : "idle-dot"} />{camera.streamActive ? (camera.externalConnected ? "External camera connected" : source === "camera" ? "Camera connected" : "Screen connected") : "Visual context optional"}</div>
+          <div className="vision-status"><span className={camera.streamActive ? "record-dot" : "idle-dot"} />{selectedImage ? "Photo ready" : camera.streamActive ? (camera.externalConnected ? "External camera connected" : source === "camera" ? "Camera connected" : "Screen connected") : "Visual context optional"}</div>
+          {selectedImage && <button className="remove-image" onClick={() => setSelectedImage(null)}><X size={14} />तस्वीर हटाएँ</button>}
           {source === "camera" && (
             <div className="camera-actions">
               <select aria-label="Choose camera" value={camera.cameraDeviceId} onChange={(event) => camera.selectCamera(event.target.value)}>
@@ -349,7 +413,7 @@ export default function SmartAIPage() {
           {(["ask", "price", "build"] as const).map((value) => <button key={value} className={mode === value ? "active" : ""} onClick={() => setMode(value)} aria-pressed={mode === value}>{value === "ask" ? "Ask" : value === "price" ? "Price check" : "Project build"}</button>)}
         </nav>
 
-        {analysis && <section className="answer-actions"><span>{analysis.title} answer</span><button onClick={saveAnalysis}><History size={15} />Save answer</button></section>}
+        {analysis && <section className="answer-actions"><span>{analysis.title} answer</span><div><button onClick={() => void onSpeak(live.lastAnswer, true)} disabled={!live.lastAnswer}><RotateCcw size={15} />फिर सुनें</button><button onClick={saveAnalysis}><History size={15} />Save answer</button></div></section>}
 
         <details className="more-options">
           <summary>More options <ChevronDown size={15} /></summary>
@@ -367,7 +431,7 @@ export default function SmartAIPage() {
       </section>
 
       <div className="live-tools">
-        <button onClick={live.toggleSpeechRecognition} aria-pressed={live.listening} aria-label={live.listening ? "Stop speech input" : "Start speech input"}>{live.listening ? <MicOff size={16} /> : <Mic size={16} />}{live.listening ? "Listening…" : "Dictate"}</button>
+        <button onClick={live.toggleSpeechRecognition} aria-pressed={live.listening} aria-label={live.listening ? "हैंड्स-फ़्री बातचीत बंद करें" : "हैंड्स-फ़्री बातचीत शुरू करें"}>{live.listening ? <MicOff size={16} /> : <Mic size={16} />}{live.listening ? "सुन रहा है…" : "हैंड्स-फ़्री"}</button>
         {live.live && <><button onClick={live.toggleMute} aria-label={live.muted ? "Unmute microphone" : "Mute microphone"}>{live.muted ? <MicOff size={16} /> : <Mic size={16} />}{live.muted ? "Unmute" : "Mute"}</button><button onClick={live.interrupt} aria-label="Interrupt response"><Square size={15} />Interrupt</button></>}
       </div>
 

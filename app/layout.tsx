@@ -4,7 +4,7 @@ import { PwaRegister } from "@/components/pwa-register";
 
 export const metadata: Metadata = {
   title: "Smart AI — दृश्य परियोजना सहायक",
-  description: "Smart AI / Smart Sacar Solutions पारदर्शिता और सही जानकारी के साथ परियोजनाओं में लाइव सहायता देता है।",
+  description: "दुकान और फील्ड के काम के लिए हिंदी में दृश्य, आवाज़ और परियोजना सहायता।",
   applicationName: "Smart AI",
   manifest: "/manifest.json",
   appleWebApp: { capable: true, title: "Smart AI", statusBarStyle: "black-translucent" },
