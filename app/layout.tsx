@@ -3,8 +3,8 @@ import "./globals.css";
 import { PwaRegister } from "@/components/pwa-register";
 
 export const metadata: Metadata = {
-  title: "Smart AI — Your visual project assistant",
-  description: "A mobile-first AI assistant for visual questions, price checks, and project building.",
+  title: "Smart AI — दृश्य परियोजना सहायक",
+  description: "Smart AI / Smart Sacar Solutions पारदर्शिता और सही जानकारी के साथ परियोजनाओं में लाइव सहायता देता है।",
   applicationName: "Smart AI",
   manifest: "/manifest.json",
   appleWebApp: { capable: true, title: "Smart AI", statusBarStyle: "black-translucent" },
@@ -23,7 +23,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html lang="hi">
       <body>
         {children}
         <PwaRegister />

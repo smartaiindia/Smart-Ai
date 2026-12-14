@@ -37,7 +37,7 @@ export const GET = withApiErrors("session", async (request: Request) => {
 export const POST = withApiErrors("session", async (request: Request) => {
   let body: {
     sessionId?: string;
-    type?: "log" | "settings";
+    type?: "log" | "settings" | "clear";
     role?: string;
     content?: string;
     mode?: string;
@@ -81,6 +81,15 @@ export const POST = withApiErrors("session", async (request: Request) => {
       return NextResponse.json({ status: "local", configured: false, error: "Cloud session storage is unavailable; save locally on this device." }, { status: 503 });
     }
     return NextResponse.json({ status: "ok", saved: true });
+  }
+
+  if (body.type === "clear") {
+    const { error } = await supabase.from("smart_ai_session_logs").delete().eq("session_id", sessionId);
+    if (error) {
+      console.error("Smart AI session history clear failed", error);
+      return NextResponse.json({ status: "error", error: "Cloud conversation history could not be cleared." }, { status: 503 });
+    }
+    return NextResponse.json({ status: "ok", cleared: true });
   }
 
   if (body.type !== "log" || !["user", "assistant"].includes(body.role ?? "") || !body.content?.trim()) {

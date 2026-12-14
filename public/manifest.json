@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Smart AI",
   "short_name": "Smart AI",
-  "description": "Visual questions, price checks, and project building",
+  "description": "पारदर्शिता और सही जानकारी के साथ परियोजनाओं में लाइव सहायता",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

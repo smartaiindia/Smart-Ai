@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LIVE_MODEL } from "@/lib/gemini-models";
+import { ASSISTANT_LANGUAGE_AND_IDENTITY } from "@/lib/assistant-instructions";
 import type { Mode } from "@/lib/client/types";
 
 const MODE_LABELS: Record<Mode, string> = {
@@ -156,7 +157,7 @@ export function useSmartAiLive({ mode, context, speakerOn, captureFrame, onDraft
       return;
     }
     const recognition = new SpeechRecognition();
-    recognition.lang = navigator.language || "en-US";
+    recognition.lang = "hi-IN";
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.onresult = (event) => {
@@ -183,7 +184,8 @@ export function useSmartAiLive({ mode, context, speakerOn, captureFrame, onDraft
     }
   }, [onDraft, onNotice]);
 
-  const fallbackToText = useCallback((reason: string) => {
+  const fallbackToText = useCallback((reason: string, quiet = false) => {
+    stop();
     if (socketRef.current) {
       const socket = socketRef.current;
       socketRef.current = null;
@@ -192,9 +194,9 @@ export function useSmartAiLive({ mode, context, speakerOn, captureFrame, onDraft
     setConnecting(false);
     setLive(false);
     setStatus("Text assistant ready");
-    setTranscript((current) => current === "Connecting to Gemini Live…" ? "Live voice is unavailable. Type, paste, or dictate a prompt to continue." : current);
-    onNotice(`${reason} Text and speech-to-text fallback are ready.`);
-  }, [onNotice]);
+    setTranscript((current) => current === "Connecting to Gemini Live…" ? "लाइव आवाज़ उपलब्ध नहीं है। आप लिखकर या बोलकर प्रश्न पूछ सकते हैं।" : current);
+    if (!quiet) onNotice(`${reason} लिखकर या बोलकर प्रश्न पूछना जारी रखें।`);
+  }, [onNotice, stop]);
 
   const startLive = useCallback(async () => {
     if (live || connecting) {
@@ -210,11 +212,13 @@ export function useSmartAiLive({ mode, context, speakerOn, captureFrame, onDraft
       try {
         tokenPayload = await readJson(tokenResponse);
       } catch {
-        fallbackToText(`Live endpoint is unavailable (HTTP ${tokenResponse.status}).`);
+        fallbackToText(`Live endpoint is unavailable (HTTP ${tokenResponse.status}).`, true);
         return;
       }
       if (!tokenResponse.ok || !tokenPayload.token) {
-        fallbackToText(tokenPayload.error ?? `Live voice is unavailable (HTTP ${tokenResponse.status}).`);
+        fallbackToText(tokenResponse.status === 404
+          ? "Live voice is unavailable (HTTP 404)."
+          : tokenPayload.error ?? `Live voice is unavailable (HTTP ${tokenResponse.status}).`, true);
         return;
       }
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -240,7 +244,7 @@ export function useSmartAiLive({ mode, context, speakerOn, captureFrame, onDraft
         if (fallbackStarted || setupComplete) return;
         fallbackStarted = true;
         stop();
-        fallbackToText(reason);
+        fallbackToText(reason, true);
       };
       liveTimeoutRef.current = window.setTimeout(() => fallback("Gemini Live did not finish connecting."), 15_000);
       socket.onopen = () => {
@@ -251,8 +255,9 @@ export function useSmartAiLive({ mode, context, speakerOn, captureFrame, onDraft
               generationConfig: { responseModalities: ["AUDIO"] },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
+              speechConfig: { languageCode: "hi-IN" },
               systemInstruction: {
-                parts: [{ text: `You are Smart AI. Give concise, accessible, privacy-preserving assistance in ${MODE_LABELS[mode]} mode. User context: ${context.trim() || "none"}. Do not identify people. Distinguish observations from uncertainty.` }],
+                parts: [{ text: `${ASSISTANT_LANGUAGE_AND_IDENTITY}\n\n${MODE_LABELS[mode]} में संक्षिप्त और उपयोगी सहायता दो। उपयोगकर्ता का संदर्भ: ${context.trim() || "कोई अतिरिक्त संदर्भ नहीं।"} लोगों की पहचान न करो और देखी गई बातों को अनिश्चित अनुमान से अलग रखो।` }],
               },
             },
           }));
@@ -352,7 +357,7 @@ export function useSmartAiLive({ mode, context, speakerOn, captureFrame, onDraft
       processor.connect(audioContext.destination);
     } catch (error) {
       stop();
-      fallbackToText(error instanceof Error ? error.message : "Gemini Live could not start.");
+      fallbackToText(error instanceof Error ? error.message : "Gemini Live could not start.", true);
     }
   }, [connecting, context, fallbackToText, live, mode, onAnalysis, onLog, onNotice, speakerOn, stop]);
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { generateText, requireGeminiKey } from "@/lib/server/gemini";
 import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
+import { ASSISTANT_LANGUAGE_AND_IDENTITY } from "@/lib/assistant-instructions";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -43,7 +44,7 @@ export const POST = withApiErrors("assist", async (request: Request) => {
   try {
     const text = await generateText(
       key,
-      `${prompts[mode]}\n\nIf no image is supplied, do not claim to see a scene; answer text-only requests using the user's context and request.\n\nUser context: ${context || "No additional context."}${prompt ? `\n\nUser request: ${prompt}` : ""}`,
+      `${ASSISTANT_LANGUAGE_AND_IDENTITY}\n\n${prompts[mode]}\n\nIf no image is supplied, do not claim to see a scene; answer text-only requests using the user's context and request.\n\nUser context: ${context || "No additional context."}${prompt ? `\n\nUser request: ${prompt}` : ""}`,
       body.image,
     );
     return NextResponse.json({ status: "ok", text });

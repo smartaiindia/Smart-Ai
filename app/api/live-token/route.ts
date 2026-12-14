@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { LIVE_MODEL } from "@/lib/gemini-models";
 import { requireGeminiKey } from "@/lib/server/gemini";
 import { methodNotAllowed, withApiErrors } from "@/lib/server/api";
+import { ASSISTANT_LANGUAGE_AND_IDENTITY } from "@/lib/assistant-instructions";
 
 export const runtime = "nodejs";
 export const maxDuration = 15;
@@ -19,7 +20,13 @@ export const POST = withApiErrors("live token", async () => {
         newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
         liveConnectConstraints: {
           model: LIVE_MODEL,
-          config: { responseModalities: ["AUDIO"], inputAudioTranscription: {}, outputAudioTranscription: {} },
+          config: {
+            responseModalities: ["AUDIO"],
+            speechConfig: { languageCode: "hi-IN" },
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
+            systemInstruction: { parts: [{ text: ASSISTANT_LANGUAGE_AND_IDENTITY }] },
+          },
         },
       }),
       cache: "no-store",

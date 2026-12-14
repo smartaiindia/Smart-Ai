@@ -81,7 +81,11 @@ export default function SmartAIPage() {
   const onSpeak = useCallback((text: string) => {
     if (!audio.speakerOn || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "hi-IN";
+    const hindiVoice = window.speechSynthesis.getVoices().find((voice) => voice.lang.toLowerCase().startsWith("hi"));
+    if (hindiVoice) utterance.voice = hindiVoice;
+    window.speechSynthesis.speak(utterance);
   }, [audio.speakerOn]);
 
   const live = useSmartAiLive({
@@ -231,6 +235,29 @@ export default function SmartAIPage() {
     });
   };
 
+  const clearConversation = async () => {
+    if (sessionStorageMode === "cloud" && sessionId) {
+      try {
+        const response = await fetch("/api/session", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ type: "clear", sessionId }),
+        });
+        if (!response.ok) throw new Error("Cloud conversation could not be cleared.");
+      } catch {
+        setNotice("Cloud history could not be cleared. Check your connection and try again.");
+        return;
+      }
+    }
+    try {
+      localStorage.removeItem("smart-ai-session-logs");
+    } catch {
+      setNotice("Conversation could not be cleared from browser storage.");
+      return;
+    }
+    live.setTranscript("");
+  };
+
   const selectSource = (next: VisualSource) => {
     setSource(next);
     if (next === "camera") void camera.startCamera();
@@ -314,7 +341,7 @@ export default function SmartAIPage() {
         )}
 
         <section className="conversation panel">
-          <div className="panel-heading compact"><h2><AudioLines size={17} />Conversation</h2><button className="text-button" onClick={() => live.setTranscript("")}>Clear</button></div>
+          <div className="panel-heading compact"><h2><AudioLines size={17} />Conversation</h2><button className="text-button" onClick={() => void clearConversation()}>Clear</button></div>
           <div className="transcript" aria-live="polite">{live.transcript}</div>
         </section>
 

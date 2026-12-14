@@ -1,4 +1,4 @@
-const CACHE = "smart-ai-v5";
+const CACHE = "smart-ai-v6";
 const APP_SHELL = ["/", "/manifest.json", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -9,7 +9,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+      Promise.all(keys.filter((key) => key.startsWith("smart-ai-") && key !== CACHE).map((key) => caches.delete(key))),
     ),
   );
   self.clients.claim();
@@ -29,6 +29,11 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(async () => (await caches.match(event.request)) ?? (await caches.match("/"))),
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === "navigate") return (await caches.match("/")) ?? Response.error();
+        return Response.error();
+      }),
   );
 });
